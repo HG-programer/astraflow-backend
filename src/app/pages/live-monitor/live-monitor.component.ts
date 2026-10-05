@@ -1,4 +1,7 @@
-import { Component } from '@angular/core';
+import { Component, OnInit, OnDestroy } from '@angular/core';
+import { ApiService } from 'src/app/core/services/api.service';
+import { environment } from 'src/environments/environment';
+import { Subscription, interval } from 'rxjs';
 
 interface Camera {
   id: string;
@@ -31,7 +34,34 @@ interface Activity {
   templateUrl: './live-monitor.component.html',
   styleUrls: ['./live-monitor.component.css']
 })
-export class LiveMonitorComponent {
+export class LiveMonitorComponent implements OnInit, OnDestroy {
+  
+  videoStreamUrl = `${environment.apiUrl}/video_feed`;
+  private pollSub!: Subscription;
+  
+  constructor(private apiService: ApiService) {}
+
+  ngOnInit() {
+    this.fetchData();
+    // Poll for new live data every 3 seconds
+    this.pollSub = interval(3000).subscribe(() => {
+      this.fetchData();
+    });
+  }
+
+  ngOnDestroy() {
+    if (this.pollSub) {
+      this.pollSub.unsubscribe();
+    }
+  }
+
+  fetchData() {
+    this.apiService.getLiveMonitorData().subscribe(data => {
+      this.cameras = data.cameras;
+      this.detections = data.detections;
+      this.activities = data.activities;
+    });
+  }
 
   selectedCameraId = 'CAM-01';
 

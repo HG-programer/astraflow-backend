@@ -1,4 +1,5 @@
-import { Component } from '@angular/core';
+import { Component, OnInit } from '@angular/core';
+import { ApiService } from 'src/app/core/services/api.service';
 
 interface DashboardMetric {
   label: string;
@@ -53,7 +54,20 @@ interface CameraDetection {
   templateUrl: './dashboard.component.html',
   styleUrls: ['./dashboard.component.css']
 })
-export class DashboardComponent {
+export class DashboardComponent implements OnInit {
+
+  constructor(private apiService: ApiService) {}
+
+  ngOnInit() {
+    this.apiService.getDashboardData().subscribe(data => {
+      this.currentDate = data.currentDate;
+      this.dashboardMetrics = data.dashboardMetrics;
+      this.vehicleTypes = data.vehicleTypes;
+      this.trafficZones = data.trafficZones;
+      this.events = data.events;
+      this.detections = data.detections;
+    });
+  }
 
   /* =========================================================
      HEADER

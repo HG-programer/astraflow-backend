@@ -154,73 +154,8 @@
 
       <div class="camera-feed">
 
-        <!-- Simulated road scene -->
-
-        <div class="sky"></div>
-
-        <div class="city-silhouette">
-          <span></span>
-          <span></span>
-          <span></span>
-          <span></span>
-          <span></span>
-          <span></span>
-        </div>
-
-        <div class="road-surface"></div>
-
-        <div class="road-lane lane-one"></div>
-        <div class="road-lane lane-two"></div>
-        <div class="road-lane lane-three"></div>
-
-
-        <!-- AI detection box 1 -->
-
-        <div
-          class="detection-box box-one">
-
-          <span class="box-label">
-            CAR · 94%
-          </span>
-
-          <span class="box-id">
-            ID 094
-          </span>
-
-        </div>
-
-
-        <!-- AI detection box 2 -->
-
-        <div
-          class="detection-box box-two warning-box">
-
-          <span class="box-label">
-            CAR · 91%
-          </span>
-
-          <span class="box-id">
-            ID 091
-          </span>
-
-        </div>
-
-
-        <!-- AI detection box 3 -->
-
-        <div
-          class="detection-box box-three bus-box">
-
-          <span class="box-label">
-            BUS · 89%
-          </span>
-
-          <span class="box-id">
-            ID 089
-          </span>
-
-        </div>
-
+        <!-- REAL VIDEO STREAM -->
+        <img [src]="videoStreamUrl" alt="Live Stream" style="width: 100%; height: 100%; object-fit: cover;">
 
         <!-- Feed overlay -->
 
