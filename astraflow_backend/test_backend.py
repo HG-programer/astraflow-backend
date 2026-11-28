@@ -1,77 +1,154 @@
+"""Automated verification suite for AstraFlow AI Engine, SQLite persistence, and Flask REST API."""
+
+import json
 import os
 import sys
-import json
+import tempfile
 
-# Ensure parent path is in sys.path
+import cv2
+
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
-from astraflow_backend.engine.detector import TrafficDetector
 from astraflow_backend.app import create_app
+from astraflow_backend.engine.detector import TrafficDetector
+from astraflow_backend.engine.traffic_tracker import TrafficTracker
+from astraflow_backend.paths import resolve_media_path
 
-def test_ai_detector():
-    print("\n--- [1] Testing TrafficDetector ---")
+
+def test_ai_detector_and_tracker():
+    print("\n--- [1] Testing TrafficDetector & TrafficTracker ---")
+    sample_img_path = resolve_media_path("bus.jpg")
+    assert sample_img_path.exists(), f"Sample image missing: {sample_img_path}"
+
     detector = TrafficDetector()
-    sample_img_path = os.path.join(os.path.dirname(__file__), "..", "bus.jpg")
+    result = detector.detect_image(sample_img_path.read_bytes())
+    print(f"Image detections: {result['total_vehicles']} objects")
+    assert result["total_vehicles"] > 0, "Expected vehicles/pedestrians in bus.jpg"
 
-    if not os.path.exists(sample_img_path):
-        print(f"Error: Sample image not found at {sample_img_path}")
-        return False
+    tracker = TrafficTracker()
+    frame = cv2.imread(str(sample_img_path))
+    t_res = tracker.process_frame(frame, frame_time_sec=0.1)
+    assert t_res["active_count"] > 0, "Expected tracked objects from TrafficTracker"
+    print("AI Detector + Tracker Tests: PASSED")
 
-    with open(sample_img_path, "rb") as f:
-        img_bytes = f.read()
-
-    result = detector.detect_image(img_bytes)
-    print(f"Total Vehicles Detected: {result['total_vehicles']}")
-    print(f"Vehicle Mix: {json.dumps(result['vehicle_mix'], indent=2)}")
-    print(f"First 2 Detections (AstraFlow UI Format):")
-    for det in result['detections'][:2]:
-        print(f" - ID: {det['trackingId']}, Label: {det['label']}, Type: {det['type']}, Conf: {det['confidence']}%, Box: (x={det['x']}%, y={det['y']}%, w={det['width']}%, h={det['height']}%)")
-
-    assert result['total_vehicles'] > 0, "No vehicles detected!"
-    print("AI Detector Test: PASSED ✅\n")
-    return True
 
 def test_api_endpoints():
-    print("--- [2] Testing Flask API Endpoints ---")
-    app = create_app()
-    client = app.test_client()
+    print("\n--- [2] Testing Flask API & SQLite Persistence ---")
+    with tempfile.TemporaryDirectory() as tmpdir:
+        db_file = os.path.join(tmpdir, "test_astraflow.db")
+        app = create_app(db_path=db_file)
+        client = app.test_client()
 
-    # Health check
-    res = client.get("/api/health")
-    assert res.status_code == 200, f"Health check failed with {res.status_code}"
-    print(f"GET /api/health -> 200 OK: {res.get_json()['status']}")
+        # Health
+        res = client.get("/api/health")
+        assert res.status_code == 200
+        assert res.get_json()["status"] == "healthy"
 
-    # Dashboard check
-    res = client.get("/api/dashboard")
-    assert res.status_code == 200, f"Dashboard check failed with {res.status_code}"
-    data = res.get_json()
-    print(f"GET /api/dashboard -> 200 OK: {len(data['dashboardMetrics'])} KPI metrics, {len(data['trafficZones'])} zones")
+        # Auth signup, login, me, logout
+        res = client.post("/api/auth/signup", json={
+            "firstName": "Test",
+            "lastName": "Engineer",
+            "email": "engineer@astraflow.ai",
+            "password": "password123",
+        })
+        assert res.status_code == 201
 
-    # Live Monitor check
-    res = client.get("/api/live-monitor")
-    assert res.status_code == 200, f"Live monitor check failed with {res.status_code}"
-    data = res.get_json()
-    print(f"GET /api/live-monitor -> 200 OK: {len(data['cameras'])} cameras, {len(data['detections'])} detections")
+        res = client.post("/api/auth/login", json={
+            "email": "admin@astraflow.ai",
+            "password": "admin123",
+        })
+        assert res.status_code == 200
+        token = res.get_json()["token"]
+        headers = {"Authorization": f"Bearer {token}"}
 
-    # Violations check
-    res = client.get("/api/violations")
-    assert res.status_code == 200, f"Violations check failed with {res.status_code}"
-    data = res.get_json()
-    print(f"GET /api/violations -> 200 OK: {len(data['violations'])} violations")
+        res = client.get("/api/auth/me", headers=headers)
+        assert res.status_code == 200
+        assert res.get_json()["user"]["email"] == "admin@astraflow.ai"
 
-    # Image Detection API POST check
-    sample_img_path = os.path.join(os.path.dirname(__file__), "..", "bus.jpg")
-    with open(sample_img_path, "rb") as f:
-        res = client.post("/api/detect/image", data={"imageFile": (f, "test.jpg")}, content_type="multipart/form-data")
-    assert res.status_code == 200, f"Image detection failed with {res.status_code}"
-    det_data = res.get_json()["data"]
-    print(f"POST /api/detect/image -> 200 OK: Detected {det_data['total_vehicles']} vehicles")
+        # Dashboard & range switching
+        for rng in ("1H", "6H", "24H", "7D"):
+            res = client.get(f"/api/dashboard?range={rng}")
+            assert res.status_code == 200
+            dash = res.get_json()
+            assert len(dash["dashboardMetrics"]) == 4
+            assert len(dash["flowPoints"]) > 0
 
-    print("Flask API Test: PASSED ✅\n")
-    return True
+        # Live monitor
+        res = client.get("/api/live-monitor?camera_id=CAM-01")
+        assert res.status_code == 200
+        lm = res.get_json()
+        assert len(lm["cameras"]) >= 4
+        assert "insights" in lm
+
+        # Cameras CRUD
+        res = client.post("/api/cameras", json={"name": "Highway Gate", "location": "NH-33", "zone": "Zone Z"})
+        assert res.status_code == 201
+        cam_id = res.get_json()["camera"]["id"]
+        res = client.patch(f"/api/cameras/{cam_id}", json={"status": "offline"})
+        assert res.status_code == 200
+        assert res.get_json()["camera"]["status"] == "offline"
+        res = client.delete(f"/api/cameras/{cam_id}")
+        assert res.status_code == 200
+
+        # Violations list, status patch, CSV export
+        res = client.get("/api/violations")
+        assert res.status_code == 200
+        vios = res.get_json()["violations"]
+        assert len(vios) > 0
+        first_vio = vios[0]["id"]
+        res = client.patch(f"/api/violations/{first_vio}", json={"status": "resolved"})
+        assert res.status_code == 200
+        assert res.get_json()["violation"]["status"] == "resolved"
+        res = client.get("/api/violations/export")
+        assert res.status_code == 200
+        assert "ID,Type" in res.get_data(as_text=True)
+
+        # Analytics & export
+        res = client.get("/api/analytics?range=7D&zone=CAM-01")
+        assert res.status_code == 200
+        assert len(res.get_json()["zones"]) == 1
+        res = client.get("/api/analytics/export?range=24H")
+        assert res.status_code == 200
+
+        # Reports generate, view, download
+        res = client.post("/api/reports/generate", json={"type": "Violations", "period": "Today", "format": "CSV"})
+        assert res.status_code == 201
+        rep_id = res.get_json()["report"]["id"]
+        res = client.get(f"/api/reports/{rep_id}/download")
+        assert res.status_code == 200
+
+        # Settings update & reset
+        res = client.put("/api/settings", json={"detectionSensitivity": "sensitive", "speedLimitKmh": 60})
+        assert res.status_code == 200
+        assert res.get_json()["settings"]["speedLimitKmh"] == 60
+        res = client.post("/api/settings/reset")
+        assert res.status_code == 200
+        assert res.get_json()["settings"]["speedLimitKmh"] == 50
+
+        # Notifications
+        res = client.get("/api/notifications")
+        assert res.status_code == 200
+        notifs = res.get_json()["notifications"]
+        assert len(notifs) > 0
+        res = client.post("/api/notifications/read-all")
+        assert res.status_code == 200
+
+        # Image Detection API POST check
+        sample_img_path = resolve_media_path("bus.jpg")
+        with open(sample_img_path, "rb") as f:
+            res = client.post("/api/detect/image", data={"imageFile": (f, "bus.jpg")}, content_type="multipart/form-data")
+        assert res.status_code == 200
+        assert res.get_json()["data"]["total_vehicles"] > 0
+
+        # Logout
+        res = client.post("/api/auth/logout", headers=headers)
+        assert res.status_code == 200
+        assert client.get("/api/auth/me", headers=headers).status_code == 401
+
+    print("Flask API + Persistence Tests: PASSED")
+
 
 if __name__ == "__main__":
-    ai_ok = test_ai_detector()
-    api_ok = test_api_endpoints()
-    if ai_ok and api_ok:
-        print("ALL TESTS PASSED! AstraFlow AI Engine and Backend API are fully functional! 🚦🚀")
+    test_ai_detector_and_tracker()
+    test_api_endpoints()
+    print("\nALL BACKEND TESTS PASSED!")

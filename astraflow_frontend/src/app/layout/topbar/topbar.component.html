@@ -65,7 +65,7 @@
 
 
   <!-- SEARCH -->
-  <div class="search-box">
+  <div class="search-box af-search-wrapper">
 
     <svg
       class="search-icon"
@@ -83,15 +83,31 @@
     </svg>
 
     <input
+      #searchInput
       type="search"
-      placeholder="Search cameras, vehicles, zones..."
+      [(ngModel)]="searchQuery"
+      (focus)="searchFocused = true"
+      (blur)="onSearchBlur()"
+      (keydown.enter)="searchResults.length > 0 && selectSearchResult(searchResults[0])"
+      placeholder="Search cameras, pages, zones..."
       aria-label="Search"
     />
 
     <span class="search-shortcut">
-      <kbd>⌘</kbd>
+      <kbd>Ctrl</kbd>
       <kbd>K</kbd>
     </span>
+
+    <div class="af-search-results" *ngIf="searchFocused && searchResults.length > 0">
+      <button
+        type="button"
+        class="af-search-item"
+        *ngFor="let item of searchResults"
+        (mousedown)="selectSearchResult(item)">
+        <span>{{ item.label }}</span>
+        <small>{{ item.subtitle }}</small>
+      </button>
+    </div>
 
   </div>
 
@@ -110,12 +126,12 @@
 <div class="profile">
 
   <div class="avatar">
-    5
+    {{ userInitial }}
   </div>
 
   <div class="profile-info">
-    <strong>FIVE.exe</strong>
-    <span>Administrator</span>
+    <strong>{{ user?.name || 'AstraFlow User' }}</strong>
+    <span>{{ user?.role || 'Administrator' }}</span>
   </div>
 
   <button

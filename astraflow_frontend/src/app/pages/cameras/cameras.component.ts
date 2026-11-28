@@ -1,4 +1,6 @@
-import { Component } from '@angular/core';
+import { Component, OnInit } from '@angular/core';
+import { Router } from '@angular/router';
+import { ApiService } from 'src/app/core/services/api.service';
 
 interface Camera {
   id: string;
@@ -12,6 +14,7 @@ interface Camera {
   lastSeen: string;
   zone: string;
   health: number;
+  flowDirection?: string;
 }
 
 @Component({
@@ -19,95 +22,44 @@ interface Camera {
   templateUrl: './cameras.component.html',
   styleUrls: ['./cameras.component.css']
 })
-export class CamerasComponent {
-
+export class CamerasComponent implements OnInit {
   searchTerm = '';
   selectedStatus = 'all';
+  cameras: Camera[] = [];
+  toastMessage = '';
 
-  cameras: Camera[] = [
-    {
-      id: 'CAM-01',
-      name: 'Central Junction',
-      location: 'Sector 12 · Main Road',
-      status: 'online',
-      stream: 'live',
-      vehicles: 72,
-      fps: 28,
-      resolution: '1080p',
-      lastSeen: 'Just now',
-      zone: 'Zone A',
-      health: 98
-    },
-    {
-      id: 'CAM-02',
-      name: 'North Avenue',
-      location: 'Sector 08 · North Road',
-      status: 'online',
-      stream: 'live',
-      vehicles: 48,
-      fps: 30,
-      resolution: '1080p',
-      lastSeen: 'Just now',
-      zone: 'Zone B',
-      health: 96
-    },
-    {
-      id: 'CAM-03',
-      name: 'East Corridor',
-      location: 'Sector 15 · East Road',
-      status: 'warning',
-      stream: 'live',
-      vehicles: 83,
-      fps: 24,
-      resolution: '1080p',
-      lastSeen: '18 sec ago',
-      zone: 'Zone C',
-      health: 81
-    },
-    {
-      id: 'CAM-04',
-      name: 'South Junction',
-      location: 'Sector 04 · South Road',
-      status: 'online',
-      stream: 'live',
-      vehicles: 45,
-      fps: 29,
-      resolution: '1080p',
-      lastSeen: 'Just now',
-      zone: 'Zone D',
-      health: 94
-    },
-    {
-      id: 'CAM-05',
-      name: 'Market Crossing',
-      location: 'Sector 21 · Market Road',
-      status: 'online',
-      stream: 'standby',
-      vehicles: 31,
-      fps: 25,
-      resolution: '720p',
-      lastSeen: '2 min ago',
-      zone: 'Zone E',
-      health: 91
-    },
-    {
-      id: 'CAM-06',
-      name: 'West Bypass',
-      location: 'Sector 06 · Ring Road',
-      status: 'offline',
-      stream: 'offline',
-      vehicles: 0,
-      fps: 0,
-      resolution: '1080p',
-      lastSeen: '14 min ago',
-      zone: 'Zone F',
-      health: 0
-    }
-  ];
+  showAddModal = false;
+  newCamera = {
+    name: '',
+    location: '',
+    zone: 'Zone G',
+    resolution: '1080p',
+    status: 'online',
+    flowDirection: 'down'
+  };
+
+  editingCamera: Camera | null = null;
+
+  constructor(
+    private apiService: ApiService,
+    private router: Router
+  ) {}
+
+  ngOnInit(): void {
+    this.loadCameras();
+  }
+
+  loadCameras(): void {
+    this.apiService.getCameras().subscribe({
+      next: (res) => {
+        this.cameras = res?.cameras || [];
+      },
+      error: () => {}
+    });
+  }
 
   get filteredCameras(): Camera[] {
     return this.cameras.filter((camera) => {
-
       const matchesSearch =
         !this.searchTerm ||
         camera.id.toLowerCase().includes(this.searchTerm.toLowerCase()) ||
@@ -123,22 +75,19 @@ export class CamerasComponent {
   }
 
   get onlineCount(): number {
-    return this.cameras.filter(camera => camera.status === 'online').length;
+    return this.cameras.filter((c) => c.status === 'online').length;
   }
 
   get warningCount(): number {
-    return this.cameras.filter(camera => camera.status === 'warning').length;
+    return this.cameras.filter((c) => c.status === 'warning').length;
   }
 
   get offlineCount(): number {
-    return this.cameras.filter(camera => camera.status === 'offline').length;
+    return this.cameras.filter((c) => c.status === 'offline').length;
   }
 
   get totalVehicles(): number {
-    return this.cameras.reduce(
-      (total, camera) => total + camera.vehicles,
-      0
-    );
+    return this.cameras.reduce((total, c) => total + c.vehicles, 0);
   }
 
   setStatus(status: string): void {
@@ -150,17 +99,90 @@ export class CamerasComponent {
   }
 
   refreshCameras(): void {
-    // Backend refresh will be connected later.
+    this.apiService.refreshCameras().subscribe({
+      next: (res) => {
+        this.cameras = res?.cameras || this.cameras;
+        this.showToast('Camera network refreshed');
+      },
+      error: () => this.showToast('Failed to refresh camera network')
+    });
+  }
+
+  openAddModal(): void {
+    this.newCamera = {
+      name: '',
+      location: '',
+      zone: 'Zone G',
+      resolution: '1080p',
+      status: 'online',
+      flowDirection: 'down'
+    };
+    this.showAddModal = true;
+  }
+
+  submitNewCamera(): void {
+    if (!this.newCamera.name.trim()) return;
+    this.apiService.createCamera(this.newCamera).subscribe({
+      next: (res) => {
+        if (res?.camera) {
+          this.cameras = [...this.cameras, res.camera];
+        }
+        this.showAddModal = false;
+        this.apiService.notifyUpdated();
+        this.showToast(`Added ${res?.camera?.id || 'camera'}`);
+      },
+      error: (err) => this.showToast(err?.error?.error || 'Failed to add camera')
+    });
   }
 
   openCamera(camera: Camera): void {
-    // Live monitor navigation will be connected later.
-    console.log('Open camera:', camera.id);
+    this.router.navigate(['/live-monitor'], { queryParams: { camera: camera.id } });
   }
 
   manageCamera(camera: Camera): void {
-    // Camera configuration will be connected later.
-    console.log('Manage camera:', camera.id);
+    this.editingCamera = { ...camera };
+  }
+
+  saveCameraEdit(): void {
+    if (!this.editingCamera) return;
+    const cam = this.editingCamera;
+    this.apiService.updateCamera(cam.id, {
+      name: cam.name,
+      location: cam.location,
+      zone: cam.zone,
+      status: cam.status,
+      resolution: cam.resolution,
+      flowDirection: cam.flowDirection || 'down'
+    }).subscribe({
+      next: (res) => {
+        if (res?.camera) {
+          this.cameras = this.cameras.map((c) => (c.id === cam.id ? res.camera : c));
+        }
+        this.editingCamera = null;
+        this.apiService.notifyUpdated();
+        this.showToast(`Updated ${cam.id}`);
+      },
+      error: () => this.showToast('Failed to update camera')
+    });
+  }
+
+  deleteManagedCamera(): void {
+    if (!this.editingCamera) return;
+    const id = this.editingCamera.id;
+    this.apiService.deleteCamera(id).subscribe({
+      next: () => {
+        this.cameras = this.cameras.filter((c) => c.id !== id);
+        this.editingCamera = null;
+        this.apiService.notifyUpdated();
+        this.showToast(`Removed ${id}`);
+      },
+      error: () => this.showToast('Failed to remove camera')
+    });
+  }
+
+  private showToast(msg: string): void {
+    this.toastMessage = msg;
+    setTimeout(() => (this.toastMessage = ''), 3000);
   }
 
   trackByCamera(index: number, camera: Camera): string {

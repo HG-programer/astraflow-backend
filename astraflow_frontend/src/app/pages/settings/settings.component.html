@@ -191,7 +191,7 @@
             <input
               class="text-input"
               type="text"
-              value="AstraFlow Traffic Intelligence">
+              [(ngModel)]="workspaceName">
 
           </div>
 
@@ -208,11 +208,11 @@
 
             </div>
 
-            <select class="select-input">
-              <option>1 hour</option>
-              <option>6 hours</option>
-              <option selected>24 hours</option>
-              <option>7 days</option>
+            <select class="select-input" [(ngModel)]="defaultRange">
+              <option value="1H">1 hour</option>
+              <option value="6H">6 hours</option>
+              <option value="24H">24 hours</option>
+              <option value="7D">7 days</option>
             </select>
 
           </div>
@@ -505,7 +505,7 @@
 
               <input
                 type="checkbox"
-                checked>
+                [(ngModel)]="vehicleDetection">
 
               <span class="toggle-slider"></span>
 
@@ -530,11 +530,32 @@
 
               <input
                 type="checkbox"
-                checked>
+                [(ngModel)]="speedMonitoring">
 
               <span class="toggle-slider"></span>
 
             </label>
+
+          </div>
+
+          <div class="setting-row">
+
+            <div class="setting-copy">
+
+              <strong>Speed threshold (km/h)</strong>
+
+              <span>
+                Violations trigger when tracked vehicles exceed this limit.
+              </span>
+
+            </div>
+
+            <input
+              class="text-input"
+              type="number"
+              min="20"
+              max="140"
+              [(ngModel)]="speedLimitKmh">
 
           </div>
 
@@ -593,7 +614,8 @@
 
             <button
               type="button"
-              class="outline-button">
+              class="outline-button"
+              (click)="showPasswordModal = true">
 
               Change password
 
@@ -661,7 +683,8 @@
 
           <button
             type="button"
-            class="danger-button">
+            class="danger-button"
+            (click)="signOutOtherSessions()">
 
             Sign out sessions
 
@@ -674,5 +697,33 @@
     </div>
 
   </section>
+
+  <!-- CHANGE PASSWORD MODAL -->
+  <div class="af-modal-backdrop" *ngIf="showPasswordModal" (click)="showPasswordModal = false">
+    <div class="af-modal" (click)="$event.stopPropagation()">
+      <div class="af-modal-header">
+        <h3>Change Password</h3>
+        <button type="button" class="af-close-btn" (click)="showPasswordModal = false">×</button>
+      </div>
+      <div class="af-form-grid">
+        <div class="af-field">
+          <label>Current Password</label>
+          <input type="password" [(ngModel)]="currentPassword" />
+        </div>
+        <div class="af-field">
+          <label>New Password (8+ characters)</label>
+          <input type="password" [(ngModel)]="newPassword" />
+        </div>
+      </div>
+      <div class="af-modal-actions">
+        <button type="button" class="af-btn" (click)="showPasswordModal = false">Cancel</button>
+        <button type="button" class="af-btn af-btn-primary" (click)="submitPasswordChange()">Update Password</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="af-toast" [class.success]="toastType === 'success'" [class.error]="toastType === 'error'" *ngIf="toastMessage">
+    {{ toastMessage }}
+  </div>
 
 </div>

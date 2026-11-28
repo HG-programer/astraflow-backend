@@ -39,7 +39,7 @@
 
       </button>
 
-      <button class="primary-button" type="button">
+      <button class="primary-button" type="button" (click)="openAddModal()">
 
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path d="M12 5v14"></path>
@@ -552,5 +552,90 @@
     </div>
 
   </section>
+
+  <!-- ADD CAMERA MODAL -->
+  <div class="af-modal-backdrop" *ngIf="showAddModal" (click)="showAddModal = false">
+    <div class="af-modal" (click)="$event.stopPropagation()">
+      <div class="af-modal-header">
+        <h3>Add Camera</h3>
+        <button type="button" class="af-close-btn" (click)="showAddModal = false">×</button>
+      </div>
+      <div class="af-form-grid">
+        <div class="af-field">
+          <label>Camera Name</label>
+          <input type="text" [(ngModel)]="newCamera.name" placeholder="e.g. Ring Road Gate" />
+        </div>
+        <div class="af-field">
+          <label>Location</label>
+          <input type="text" [(ngModel)]="newCamera.location" placeholder="e.g. Sector 18 · West Arterial" />
+        </div>
+        <div class="af-field">
+          <label>Zone</label>
+          <input type="text" [(ngModel)]="newCamera.zone" placeholder="e.g. Zone G" />
+        </div>
+        <div class="af-field">
+          <label>Initial Status</label>
+          <select [(ngModel)]="newCamera.status">
+            <option value="online">Online</option>
+            <option value="warning">Warning</option>
+            <option value="offline">Offline</option>
+          </select>
+        </div>
+      </div>
+      <div class="af-modal-actions">
+        <button type="button" class="af-btn" (click)="showAddModal = false">Cancel</button>
+        <button type="button" class="af-btn af-btn-primary" (click)="submitNewCamera()">Add Camera</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MANAGE CAMERA MODAL -->
+  <div class="af-modal-backdrop" *ngIf="editingCamera" (click)="editingCamera = null">
+    <div class="af-modal" (click)="$event.stopPropagation()">
+      <div class="af-modal-header">
+        <h3>Manage {{ editingCamera.id }}</h3>
+        <button type="button" class="af-close-btn" (click)="editingCamera = null">×</button>
+      </div>
+      <div class="af-form-grid">
+        <div class="af-field">
+          <label>Camera Name</label>
+          <input type="text" [(ngModel)]="editingCamera.name" />
+        </div>
+        <div class="af-field">
+          <label>Location</label>
+          <input type="text" [(ngModel)]="editingCamera.location" />
+        </div>
+        <div class="af-field">
+          <label>Zone</label>
+          <input type="text" [(ngModel)]="editingCamera.zone" />
+        </div>
+        <div class="af-field">
+          <label>Status</label>
+          <select [(ngModel)]="editingCamera.status">
+            <option value="online">Online</option>
+            <option value="warning">Warning</option>
+            <option value="offline">Offline</option>
+          </select>
+        </div>
+        <div class="af-field">
+          <label>Resolution</label>
+          <select [(ngModel)]="editingCamera.resolution">
+            <option value="1080p">1080p</option>
+            <option value="720p">720p</option>
+            <option value="4K">4K</option>
+          </select>
+        </div>
+      </div>
+      <div class="af-modal-actions">
+        <button type="button" class="af-btn af-btn-danger" (click)="deleteManagedCamera()">Delete</button>
+        <button type="button" class="af-btn" (click)="editingCamera = null">Cancel</button>
+        <button type="button" class="af-btn af-btn-primary" (click)="saveCameraEdit()">Save Changes</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="af-toast success" *ngIf="toastMessage">
+    {{ toastMessage }}
+  </div>
 
 </div>

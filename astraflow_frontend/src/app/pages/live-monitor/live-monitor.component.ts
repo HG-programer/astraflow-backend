@@ -1,7 +1,8 @@
-import { Component, OnInit, OnDestroy } from '@angular/core';
+import { Component, ElementRef, OnDestroy, OnInit, ViewChild } from '@angular/core';
+import { ActivatedRoute, Router } from '@angular/router';
+import { Subscription, interval } from 'rxjs';
 import { ApiService } from 'src/app/core/services/api.service';
 import { environment } from 'src/environments/environment';
-import { Subscription, interval } from 'rxjs';
 
 interface Camera {
   id: string;
@@ -35,153 +36,188 @@ interface Activity {
   styleUrls: ['./live-monitor.component.css']
 })
 export class LiveMonitorComponent implements OnInit, OnDestroy {
-  
-  videoStreamUrl = `${environment.apiUrl}/video_feed`;
-  private pollSub!: Subscription;
-  
-  constructor(private apiService: ApiService) {}
+  @ViewChild('feedContainer') feedContainer?: ElementRef<HTMLDivElement>;
 
-  ngOnInit() {
-    this.fetchData();
-    // Poll for new live data every 3 seconds
-    this.pollSub = interval(3000).subscribe(() => {
-      this.fetchData();
-    });
-  }
-
-  ngOnDestroy() {
-    if (this.pollSub) {
-      this.pollSub.unsubscribe();
-    }
-  }
-
-  fetchData() {
-    this.apiService.getLiveMonitorData().subscribe(data => {
-      this.cameras = data.cameras;
-      this.detections = data.detections;
-      this.activities = data.activities;
-    });
-  }
+  private pollSub?: Subscription;
+  private streamNonce = Date.now();
 
   selectedCameraId = 'CAM-01';
+  cameras: Camera[] = [];
+  detections: Detection[] = [];
+  activities: Activity[] = [];
 
-  cameras: Camera[] = [
-    {
-      id: 'CAM-01',
-      name: 'Central Junction',
-      location: 'Sector 12 · Main Road',
-      status: 'online',
-      vehicles: 72,
-      fps: 28,
-      congestion: 'normal'
-    },
-    {
-      id: 'CAM-02',
-      name: 'North Avenue',
-      location: 'Sector 8 · North Corridor',
-      status: 'online',
-      vehicles: 48,
-      fps: 30,
-      congestion: 'normal'
-    },
-    {
-      id: 'CAM-03',
-      name: 'East Corridor',
-      location: 'Sector 15 · East Road',
-      status: 'warning',
-      vehicles: 83,
-      fps: 26,
-      congestion: 'congested'
-    },
-    {
-      id: 'CAM-04',
-      name: 'South Junction',
-      location: 'Sector 4 · South Road',
-      status: 'online',
-      vehicles: 45,
-      fps: 29,
-      congestion: 'normal'
-    }
-  ];
+  insights = {
+    vehicles: 0,
+    avgSpeed: 42,
+    tracked: 0,
+    fps: 28,
+    congestionLoad: 32,
+    streamStatus: 'Stable',
+    inferenceStatus: 'Active'
+  };
 
-  detections: Detection[] = [
-    {
-      id: '094',
-      type: 'car',
-      confidence: 94,
-      speed: 42,
-      lane: 'Lane 02',
-      status: 'normal'
-    },
-    {
-      id: '091',
-      type: 'car',
-      confidence: 91,
-      speed: 51,
-      lane: 'Lane 01',
-      status: 'warning'
-    },
-    {
-      id: '089',
-      type: 'bus',
-      confidence: 89,
-      speed: 38,
-      lane: 'Lane 03',
-      status: 'normal'
-    },
-    {
-      id: '087',
-      type: 'bike',
-      confidence: 96,
-      speed: 46,
-      lane: 'Lane 02',
-      status: 'normal'
-    },
-    {
-      id: '081',
-      type: 'truck',
-      confidence: 92,
-      speed: 34,
-      lane: 'Lane 03',
-      status: 'normal'
-    }
-  ];
+  // Interactive image/video AI analysis state
+  analyzedImageUrl: string | null = null;
+  analyzedSummary = '';
+  isAnalyzing = false;
+  toastMessage = '';
 
-  activities: Activity[] = [
-    {
-      type: 'Speed threshold exceeded',
-      camera: 'CAM-01 · Car',
-      time: '10:42 AM',
-      severity: 'critical'
-    },
-    {
-      type: 'Vehicle detected',
-      camera: 'CAM-01 · Bus',
-      time: '10:41 AM',
-      severity: 'normal'
-    },
-    {
-      type: 'Possible congestion',
-      camera: 'CAM-01 · Lane 03',
-      time: '10:39 AM',
-      severity: 'warning'
-    },
-    {
-      type: 'Vehicle detected',
-      camera: 'CAM-01 · Bike',
-      time: '10:37 AM',
-      severity: 'normal'
+  constructor(
+    private apiService: ApiService,
+    private route: ActivatedRoute,
+    private router: Router
+  ) {}
+
+  ngOnInit(): void {
+    const camParam = this.route.snapshot.queryParamMap.get('camera');
+    if (camParam) {
+      this.selectedCameraId = camParam;
     }
-  ];
+    this.fetchData();
+    this.pollSub = interval(3000).subscribe(() => this.fetchData());
+  }
+
+  ngOnDestroy(): void {
+    this.pollSub?.unsubscribe();
+  }
+
+  get videoStreamUrl(): string {
+    return `${environment.apiUrl}/video_feed?camera_id=${encodeURIComponent(this.selectedCameraId)}&t=${this.streamNonce}`;
+  }
+
+  fetchData(): void {
+    this.apiService.getLiveMonitorData(this.selectedCameraId).subscribe({
+      next: (data) => {
+        this.cameras = data.cameras || [];
+        if (!this.analyzedImageUrl) {
+          this.detections = data.detections || [];
+        }
+        this.activities = data.activities || [];
+        if (data.insights) {
+          this.insights = data.insights;
+        }
+      },
+      error: () => {}
+    });
+  }
 
   get selectedCamera(): Camera {
-    return this.cameras.find(
-      camera => camera.id === this.selectedCameraId
-    ) || this.cameras[0];
+    return (
+      this.cameras.find((camera) => camera.id === this.selectedCameraId) ||
+      this.cameras[0] || {
+        id: this.selectedCameraId,
+        name: 'Central Junction',
+        location: 'Sector 12 · Main Road',
+        status: 'online',
+        vehicles: 0,
+        fps: 28,
+        congestion: 'normal'
+      }
+    );
   }
 
   selectCamera(cameraId: string): void {
     this.selectedCameraId = cameraId;
+    this.analyzedImageUrl = null;
+    this.analyzedSummary = '';
+    this.streamNonce = Date.now();
+    this.fetchData();
+  }
+
+  onImageSelected(event: Event): void {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    if (!file) return;
+
+    this.isAnalyzing = true;
+    this.apiService.detectImage(file).subscribe({
+      next: (res) => {
+        this.isAnalyzing = false;
+        const d = res?.data;
+        if (d) {
+          this.analyzedImageUrl = d.annotated_image_base64;
+          this.analyzedSummary = `${file.name}: ${d.total_vehicles} object(s) detected`;
+          this.detections = (d.detections || []).map((item: any) => ({
+            id: item.trackingId || item.id,
+            type: ['car', 'bus', 'bike', 'truck'].includes(item.type) ? item.type : 'car',
+            confidence: Math.round(item.confidence),
+            speed: 0,
+            lane: 'Static Frame',
+            status: 'normal'
+          }));
+          this.apiService.notifyUpdated();
+          this.showToast(this.analyzedSummary);
+        }
+        input.value = '';
+      },
+      error: (err) => {
+        this.isAnalyzing = false;
+        this.showToast(err?.error?.error || 'Image analysis failed');
+        input.value = '';
+      }
+    });
+  }
+
+  onVideoSelected(event: Event): void {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    if (!file) return;
+
+    this.isAnalyzing = true;
+    this.apiService.uploadCameraVideo(this.selectedCameraId, file).subscribe({
+      next: () => {
+        this.isAnalyzing = false;
+        this.analyzedImageUrl = null;
+        this.analyzedSummary = '';
+        this.streamNonce = Date.now();
+        this.apiService.notifyUpdated();
+        this.showToast(`Streaming ${file.name} on ${this.selectedCameraId}`);
+        input.value = '';
+      },
+      error: (err) => {
+        this.isAnalyzing = false;
+        this.showToast(err?.error?.error || 'Video upload failed');
+        input.value = '';
+      }
+    });
+  }
+
+  backToLiveStream(): void {
+    this.analyzedImageUrl = null;
+    this.analyzedSummary = '';
+    this.streamNonce = Date.now();
+    this.fetchData();
+  }
+
+  resetDefaultFeed(): void {
+    this.apiService.resetCameraVideo(this.selectedCameraId).subscribe({
+      next: () => {
+        this.backToLiveStream();
+        this.showToast(`Reset ${this.selectedCameraId} to default sample feed`);
+      },
+      error: () => {}
+    });
+  }
+
+  toggleFullscreen(): void {
+    const el = this.feedContainer?.nativeElement;
+    if (!el) return;
+    if (!document.fullscreenElement) {
+      el.requestFullscreen?.().catch(() => {});
+    } else {
+      document.exitFullscreen?.().catch(() => {});
+    }
+  }
+
+  goToViolations(): void {
+    this.router.navigate(['/violations']);
+  }
+
+  private showToast(msg: string): void {
+    this.toastMessage = msg;
+    setTimeout(() => {
+      this.toastMessage = '';
+    }, 3500);
   }
 
   getStatusLabel(status: Camera['status']): string {
@@ -197,9 +233,7 @@ export class LiveMonitorComponent implements OnInit, OnDestroy {
     }
   }
 
-  getCongestionLabel(
-    congestion: Camera['congestion']
-  ): string {
+  getCongestionLabel(congestion: Camera['congestion']): string {
     switch (congestion) {
       case 'normal':
         return 'Normal';
@@ -225,7 +259,6 @@ export class LiveMonitorComponent implements OnInit, OnDestroy {
   }
 
   trackByActivity(index: number, activity: Activity): string {
-    return activity.type + activity.time;
+    return activity.type + activity.time + index;
   }
-
 }

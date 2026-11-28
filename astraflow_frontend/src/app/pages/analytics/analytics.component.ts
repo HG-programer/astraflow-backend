@@ -1,4 +1,6 @@
-import { Component } from '@angular/core';
+import { Component, OnInit } from '@angular/core';
+import { Router } from '@angular/router';
+import { ApiService } from 'src/app/core/services/api.service';
 
 interface KpiMetric {
   label: string;
@@ -26,125 +28,107 @@ interface ZonePerformance {
   statusLabel: string;
 }
 
+const ACCENT_COLORS: Record<string, string> = {
+  blue: '#2b8cff',
+  amber: '#f6b83f',
+  violet: '#8a70ff',
+  red: '#ff5574',
+  slate: '#6d849e'
+};
+
 @Component({
   selector: 'app-analytics',
   templateUrl: './analytics.component.html',
   styleUrls: ['./analytics.component.css']
 })
-export class AnalyticsComponent {
-
-  currentDate = '02 Oct 2026';
-
+export class AnalyticsComponent implements OnInit {
+  currentDate = '';
   ranges: string[] = ['1H', '6H', '24H', '7D'];
-
   selectedRange = '24H';
+  selectedZone = 'all';
 
-  kpiMetrics: KpiMetric[] = [
-    {
-      label: 'Total Vehicles',
-      value: '248',
-      change: '+12.4%',
-      trend: 'up',
-      icon: 'vehicles',
-      accent: 'blue'
-    },
-    {
-      label: 'Average Speed',
-      value: '42',
-      unit: 'km/h',
-      change: '+8.2%',
-      trend: 'up',
-      icon: 'speed',
-      accent: 'violet'
-    },
-    {
-      label: 'Avg. Journey Time',
-      value: '08:42',
-      change: '-6.8%',
-      trend: 'down',
-      icon: 'duration',
-      accent: 'cyan'
-    },
-    {
-      label: 'Traffic Alerts',
-      value: '12',
-      change: '+3.0%',
-      trend: 'up',
-      icon: 'alerts',
-      accent: 'red'
-    }
-  ];
+  kpiMetrics: KpiMetric[] = [];
+  vehicleDistribution: VehicleDistribution[] = [];
+  zones: ZonePerformance[] = [];
+  allZoneIds: string[] = [];
 
-  vehicleDistribution: VehicleDistribution[] = [
-    {
-      label: 'Cars',
-      count: 124,
-      percentage: 50,
-      accent: 'blue'
-    },
-    {
-      label: 'Bikes',
-      count: 42,
-      percentage: 17,
-      accent: 'amber'
-    },
-    {
-      label: 'Buses',
-      count: 18,
-      percentage: 7,
-      accent: 'violet'
-    },
-    {
-      label: 'Trucks',
-      count: 8,
-      percentage: 3,
-      accent: 'red'
-    },
-    {
-      label: 'Other',
-      count: 56,
-      percentage: 23,
-      accent: 'slate'
-    }
-  ];
+  volumePoints = '0,200 760,200';
+  previousVolumePoints = '0,220 760,220';
+  speedPoints = '0,120 650,120';
+  peakTraffic = { time: '4 PM', vehicles: 842, fillPercent: 84 };
+  networkEfficiency = 91;
+  totalTracked = 248;
 
-  zones: ZonePerformance[] = [
-    {
-      id: 'CAM-01',
-      name: 'Central Junction',
-      vehicles: 72,
-      speed: 46,
-      status: 'normal',
-      statusLabel: 'Normal'
-    },
-    {
-      id: 'CAM-02',
-      name: 'North Avenue',
-      vehicles: 48,
-      speed: 51,
-      status: 'normal',
-      statusLabel: 'Normal'
-    },
-    {
-      id: 'CAM-03',
-      name: 'East Corridor',
-      vehicles: 83,
-      speed: 31,
-      status: 'congested',
-      statusLabel: 'Congested'
-    },
-    {
-      id: 'CAM-04',
-      name: 'South Junction',
-      vehicles: 45,
-      speed: 38,
-      status: 'moderate',
-      statusLabel: 'Moderate'
+  constructor(
+    private apiService: ApiService,
+    private router: Router
+  ) {}
+
+  ngOnInit(): void {
+    this.loadAnalytics();
+  }
+
+  loadAnalytics(): void {
+    this.apiService.getAnalyticsData(this.selectedRange, this.selectedZone).subscribe({
+      next: (res) => {
+        this.currentDate = res.currentDate || this.currentDate;
+        this.kpiMetrics = res.kpiMetrics || [];
+        this.vehicleDistribution = res.vehicleDistribution || [];
+        this.zones = res.zones || [];
+        if (this.selectedZone === 'all' && this.zones.length > 0) {
+          this.allZoneIds = this.zones.map((z) => z.id);
+        }
+        if (res.volumePoints) this.volumePoints = res.volumePoints;
+        if (res.previousVolumePoints) this.previousVolumePoints = res.previousVolumePoints;
+        if (res.speedPoints) this.speedPoints = res.speedPoints;
+        if (res.peakTraffic) this.peakTraffic = res.peakTraffic;
+        if (res.networkEfficiency !== undefined) this.networkEfficiency = res.networkEfficiency;
+        if (res.totalTracked !== undefined) this.totalTracked = res.totalTracked;
+      },
+      error: () => {}
+    });
+  }
+
+  get volumeAreaPoints(): string {
+    return `${this.volumePoints} 760,260 0,260`;
+  }
+
+  get averageSpeedValue(): string {
+    const m = this.kpiMetrics.find((item) => item.icon === 'speed');
+    return m ? m.value : '42';
+  }
+
+  get donutBackground(): string {
+    if (!this.vehicleDistribution.length) {
+      return 'conic-gradient(#2b8cff 0% 50%, #f6b83f 50% 67%, #8a70ff 67% 74%, #ff5574 74% 77%, #6d849e 77% 100%)';
     }
-  ];
+    let acc = 0;
+    const stops = this.vehicleDistribution.map((v) => {
+      const start = acc;
+      acc = Math.min(100, acc + v.percentage);
+      const color = ACCENT_COLORS[v.accent] || '#6d849e';
+      return `${color} ${start}% ${acc}%`;
+    });
+    return `conic-gradient(${stops.join(', ')})`;
+  }
 
   setRange(range: string): void {
     this.selectedRange = range;
+    this.loadAnalytics();
   }
 
+  cycleZone(): void {
+    const options = ['all', ...this.allZoneIds];
+    const idx = options.indexOf(this.selectedZone);
+    this.selectedZone = options[(idx + 1) % options.length];
+    this.loadAnalytics();
+  }
+
+  exportAnalytics(): void {
+    window.open(this.apiService.getAnalyticsExportUrl(this.selectedRange, this.selectedZone), '_blank');
+  }
+
+  viewCameras(): void {
+    this.router.navigate(['/cameras']);
+  }
 }

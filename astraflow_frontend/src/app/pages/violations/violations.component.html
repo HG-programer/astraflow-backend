@@ -39,7 +39,8 @@
 
       <button
         type="button"
-        class="primary-button">
+        class="primary-button"
+        (click)="exportReport()">
 
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path d="M12 3v12"></path>
@@ -482,5 +483,32 @@
     </div>
 
   </section>
+
+  <!-- VIOLATION REVIEW MODAL -->
+  <div class="af-modal-backdrop" *ngIf="selectedViolation" (click)="closeReview()">
+    <div class="af-modal" (click)="$event.stopPropagation()">
+      <div class="af-modal-header">
+        <h3>Review {{ selectedViolation.id }} · {{ selectedViolation.type }}</h3>
+        <button type="button" class="af-close-btn" (click)="closeReview()">×</button>
+      </div>
+      <div class="af-form-grid">
+        <div><strong>Description:</strong> {{ selectedViolation.description }}</div>
+        <div><strong>Camera / Location:</strong> {{ selectedViolation.camera }} · {{ selectedViolation.location }}</div>
+        <div><strong>Tracked Object:</strong> {{ selectedViolation.vehicle }} ({{ selectedViolation.vehicleType }})</div>
+        <div><strong>Detected:</strong> {{ selectedViolation.date }} at {{ selectedViolation.time }}</div>
+        <div><strong>Severity / Confidence:</strong> {{ selectedViolation.severity | uppercase }} ({{ selectedViolation.confidence }}%)</div>
+        <div><strong>Current Status:</strong> {{ selectedViolation.status | uppercase }}</div>
+      </div>
+      <div class="af-modal-actions">
+        <button type="button" class="af-btn" (click)="setViolationStatus('open')">Mark Open</button>
+        <button type="button" class="af-btn" (click)="setViolationStatus('reviewed')">Mark Reviewed</button>
+        <button type="button" class="af-btn af-btn-primary" (click)="setViolationStatus('resolved')">Mark Resolved</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="af-toast success" *ngIf="toastMessage">
+    {{ toastMessage }}
+  </div>
 
 </div>

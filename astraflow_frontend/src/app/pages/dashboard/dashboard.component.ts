@@ -1,4 +1,6 @@
-import { Component, OnInit } from '@angular/core';
+import { Component, OnDestroy, OnInit } from '@angular/core';
+import { Router } from '@angular/router';
+import { Subscription, interval } from 'rxjs';
 import { ApiService } from 'src/app/core/services/api.service';
 
 interface DashboardMetric {
@@ -34,6 +36,7 @@ interface TrafficZone {
   status: 'normal' | 'moderate' | 'congested';
   cameras: number;
   vehicles: number;
+  speed?: number;
   x: number;
   y: number;
 }
@@ -46,7 +49,7 @@ interface CameraDetection {
   y: number;
   width: number;
   height: number;
-  type: 'car' | 'bus' | 'bike';
+  type: 'car' | 'bus' | 'bike' | 'truck' | 'other';
 }
 
 @Component({
@@ -54,370 +57,144 @@ interface CameraDetection {
   templateUrl: './dashboard.component.html',
   styleUrls: ['./dashboard.component.css']
 })
-export class DashboardComponent implements OnInit {
+export class DashboardComponent implements OnInit, OnDestroy {
+  private pollSub?: Subscription;
 
-  constructor(private apiService: ApiService) {}
+  currentDate = '';
+  ranges: string[] = ['1H', '6H', '24H', '7D'];
+  selectedRange = '24H';
+  selectedZoneFilter = 'All zones';
+  mapZoom = 1;
 
-  ngOnInit() {
-    this.apiService.getDashboardData().subscribe(data => {
-      this.currentDate = data.currentDate;
-      this.dashboardMetrics = data.dashboardMetrics;
-      this.vehicleTypes = data.vehicleTypes;
-      this.trafficZones = data.trafficZones;
-      this.events = data.events;
-      this.detections = data.detections;
+  dashboardMetrics: DashboardMetric[] = [];
+  vehicleTypes: VehicleType[] = [];
+  trafficZones: TrafficZone[] = [];
+  events: TrafficEvent[] = [];
+  detections: CameraDetection[] = [];
+
+  flowPoints = '0,140 455,140';
+  speedPoints = '0,150 455,150';
+  liveFps = 28;
+  liveTrackedCount = 0;
+
+  constructor(
+    private apiService: ApiService,
+    private router: Router
+  ) {}
+
+  ngOnInit(): void {
+    this.loadDashboard();
+    this.pollSub = interval(5000).subscribe(() => this.loadDashboard());
+  }
+
+  ngOnDestroy(): void {
+    this.pollSub?.unsubscribe();
+  }
+
+  loadDashboard(): void {
+    this.apiService.getDashboardData(this.selectedRange).subscribe({
+      next: (data) => {
+        this.currentDate = data.currentDate || this.currentDate;
+        this.dashboardMetrics = data.dashboardMetrics || [];
+        this.vehicleTypes = data.vehicleTypes || [];
+        this.trafficZones = data.trafficZones || [];
+        this.events = data.events || [];
+        this.detections = data.detections || [];
+        if (data.flowPoints) this.flowPoints = data.flowPoints;
+        if (data.speedPoints) this.speedPoints = data.speedPoints;
+        this.liveFps = data.liveFps ?? this.liveFps;
+        this.liveTrackedCount = data.liveTrackedCount ?? this.detections.length;
+      },
+      error: () => {}
     });
   }
 
-  /* =========================================================
-     HEADER
-     ========================================================= */
+  get flowAreaPoints(): string {
+    return `${this.flowPoints} 455,180 0,180`;
+  }
 
-  currentDate = '02 Oct 2026';
+  get statusBreakdown(): { normal: number; moderate: number; congested: number } {
+    const total = this.trafficZones.length;
+    if (!total) return { normal: 68, moderate: 22, congested: 10 };
+    const normal = Math.round((this.trafficZones.filter((z) => z.status === 'normal').length / total) * 100);
+    const moderate = Math.round((this.trafficZones.filter((z) => z.status === 'moderate').length / total) * 100);
+    const congested = Math.max(0, 100 - normal - moderate);
+    return { normal, moderate, congested };
+  }
 
-  /* =========================================================
-     FILTERS
-     ========================================================= */
+  get statusDonutStyle(): string {
+    const b = this.statusBreakdown;
+    const stop1 = b.normal;
+    const stop2 = b.normal + b.moderate;
+    return `conic-gradient(#24d995 0% ${stop1}%, #f6b83f ${stop1}% ${stop2}%, #ff5574 ${stop2}% 100%)`;
+  }
 
-  ranges: string[] = ['1H', '6H', '24H', '7D'];
+  get filteredZoneStatus(): string {
+    if (this.selectedZoneFilter === 'All zones') return 'All zones';
+    return this.selectedZoneFilter;
+  }
 
-  selectedRange = '24H';
+  cycleZoneFilter(): void {
+    const options = ['All zones', ...this.trafficZones.map((z) => z.id)];
+    const idx = options.indexOf(this.selectedZoneFilter);
+    this.selectedZoneFilter = options[(idx + 1) % options.length];
+  }
 
-  /* =========================================================
-     KPI METRICS
-     ========================================================= */
+  zoomIn(): void {
+    this.mapZoom = Math.min(1.4, +(this.mapZoom + 0.1).toFixed(1));
+  }
 
-  dashboardMetrics: DashboardMetric[] = [
+  zoomOut(): void {
+    this.mapZoom = Math.max(0.8, +(this.mapZoom - 0.1).toFixed(1));
+  }
 
-    {
-      label: 'Total Vehicles',
-      value: '248',
-      comparison: '+12%',
-      trend: 'up',
-      icon: 'vehicles',
-      accent: 'blue',
-      description: 'Detected across monitored zones'
-    },
+  resetZoom(): void {
+    this.mapZoom = 1;
+  }
 
-    {
-      label: 'Average Speed',
-      value: '42',
-      unit: 'km/h',
-      comparison: '+8%',
-      trend: 'up',
-      icon: 'speed',
-      accent: 'violet',
-      description: 'Across active road segments'
-    },
+  openCamera(cameraId: string): void {
+    this.router.navigate(['/live-monitor'], { queryParams: { camera: cameraId } });
+  }
 
-    {
-      label: 'Active Alerts',
-      value: '12',
-      comparison: '+3%',
-      trend: 'up',
-      icon: 'alerts',
-      accent: 'red',
-      description: 'Require attention'
-    },
+  navigateTo(path: string): void {
+    this.router.navigate([path]);
+  }
 
-    {
-      label: 'Traffic Zones',
-      value: '08',
-      comparison: 'Normal',
-      trend: 'neutral',
-      icon: 'zones',
-      accent: 'cyan',
-      description: 'All monitored zones'
-    }
-
-  ];
-
-  /* =========================================================
-     VEHICLE MIX
-     ========================================================= */
-
-  vehicleTypes: VehicleType[] = [
-
-    {
-      label: 'Cars',
-      count: 124,
-      percentage: 50,
-      icon: 'car',
-      accent: 'blue'
-    },
-
-    {
-      label: 'Bikes',
-      count: 42,
-      percentage: 17,
-      icon: 'bike',
-      accent: 'amber'
-    },
-
-    {
-      label: 'Buses',
-      count: 18,
-      percentage: 7,
-      icon: 'bus',
-      accent: 'violet'
-    },
-
-    {
-      label: 'Trucks',
-      count: 8,
-      percentage: 3,
-      icon: 'truck',
-      accent: 'red'
-    },
-
-    {
-      label: 'Other',
-      count: 56,
-      percentage: 23,
-      icon: 'other',
-      accent: 'slate'
-    }
-
-  ];
-
-  /* =========================================================
-     TRAFFIC ZONES
-     ========================================================= */
-
-  trafficZones: TrafficZone[] = [
-
-    {
-      id: 'CAM-01',
-      name: 'Central Junction',
-      status: 'normal',
-      cameras: 2,
-      vehicles: 72,
-      x: 26,
-      y: 30
-    },
-
-    {
-      id: 'CAM-02',
-      name: 'North Avenue',
-      status: 'normal',
-      cameras: 1,
-      vehicles: 48,
-      x: 69,
-      y: 28
-    },
-
-    {
-      id: 'CAM-03',
-      name: 'East Corridor',
-      status: 'congested',
-      cameras: 2,
-      vehicles: 83,
-      x: 43,
-      y: 67
-    },
-
-    {
-      id: 'CAM-04',
-      name: 'South Junction',
-      status: 'normal',
-      cameras: 1,
-      vehicles: 45,
-      x: 76,
-      y: 70
-    }
-
-  ];
-
-  /* =========================================================
-     RECENT EVENTS
-     ========================================================= */
-
-  events: TrafficEvent[] = [
-
-    {
-      type: 'Vehicle detected',
-      location: 'CAM-03 · Car',
-      time: '10:42 AM',
-      severity: 'warning',
-      icon: 'vehicle'
-    },
-
-    {
-      type: 'Speed threshold exceeded',
-      location: 'CAM-01 · Car',
-      time: '10:39 AM',
-      severity: 'critical',
-      icon: 'speed'
-    },
-
-    {
-      type: 'Vehicle detected',
-      location: 'CAM-02 · Bike',
-      time: '10:37 AM',
-      severity: 'normal',
-      icon: 'vehicle'
-    },
-
-    {
-      type: 'Possible wrong-way movement',
-      location: 'CAM-04 · Car',
-      time: '10:32 AM',
-      severity: 'critical',
-      icon: 'wrong-way'
-    },
-
-    {
-      type: 'Camera connection restored',
-      location: 'CAM-02 · North Avenue',
-      time: '10:28 AM',
-      severity: 'normal',
-      icon: 'camera'
-    }
-
-  ];
-
-  /* =========================================================
-     LIVE CAMERA DETECTIONS
-     ========================================================= */
-
-  detections: CameraDetection[] = [
-
-    {
-      label: 'CAR',
-      confidence: 94,
-      trackingId: '094',
-      x: 34,
-      y: 58,
-      width: 16,
-      height: 23,
-      type: 'car'
-    },
-
-    {
-      label: 'CAR',
-      confidence: 91,
-      trackingId: '091',
-      x: 56,
-      y: 35,
-      width: 13,
-      height: 21,
-      type: 'car'
-    },
-
-    {
-      label: 'BUS',
-      confidence: 89,
-      trackingId: '089',
-      x: 69,
-      y: 43,
-      width: 15,
-      height: 28,
-      type: 'bus'
-    }
-
-  ];
-
-  /* =========================================================
-     TRAFFIC FLOW
-     ========================================================= */
-
-  flowPoints = [
-    '0,142',
-    '35,135',
-    '70,126',
-    '105,113',
-    '140,88',
-    '175,102',
-    '210,121',
-    '245,115',
-    '280,72',
-    '315,51',
-    '350,68',
-    '385,61',
-    '420,82',
-    '455,96'
-  ].join(' ');
-
-  speedPoints = [
-    '0,166',
-    '35,160',
-    '70,153',
-    '105,147',
-    '140,138',
-    '175,143',
-    '210,151',
-    '245,142',
-    '280,133',
-    '315,128',
-    '350,135',
-    '385,132',
-    '420,140',
-    '455,145'
-  ].join(' ');
-
-  /* =========================================================
-     HELPERS
-     ========================================================= */
-
-  getStatusLabel(
-    status: TrafficZone['status']
-  ): string {
-
+  getStatusLabel(status: TrafficZone['status']): string {
     switch (status) {
-
       case 'normal':
         return 'Normal';
-
       case 'moderate':
         return 'Moderate';
-
       case 'congested':
         return 'Congested';
-
       default:
         return 'Unknown';
-
     }
-
   }
 
   setRange(range: string): void {
     this.selectedRange = range;
+    this.loadDashboard();
   }
 
-  trackByMetric(
-    index: number,
-    item: DashboardMetric
-  ): string {
+  trackByMetric(index: number, item: DashboardMetric): string {
     return item.label;
   }
 
-  trackByLabel(
-    index: number,
-    item: VehicleType
-  ): string {
+  trackByLabel(index: number, item: VehicleType): string {
     return item.label;
   }
 
-  trackByEvent(
-    index: number,
-    item: TrafficEvent
-  ): string {
-    return item.type + item.time;
+  trackByEvent(index: number, item: TrafficEvent): string {
+    return item.type + item.time + index;
   }
 
-  trackByDetection(
-    index: number,
-    item: CameraDetection
-  ): string {
+  trackByDetection(index: number, item: CameraDetection): string {
     return item.trackingId;
   }
 
-  trackByZone(
-    index: number,
-    item: TrafficZone
-  ): string {
+  trackByZone(index: number, item: TrafficZone): string {
     return item.id;
   }
-
 }

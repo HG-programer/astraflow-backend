@@ -1,57 +1,47 @@
-import { Component } from '@angular/core';
+import { Component, OnDestroy, OnInit } from '@angular/core';
+import { Subscription, interval } from 'rxjs';
+import { ApiService } from '../../core/services/api.service';
 
 @Component({
   selector: 'app-notifications',
   templateUrl: './notifications.component.html',
   styleUrls: ['./notifications.component.css']
 })
-export class NotificationsComponent {
-
+export class NotificationsComponent implements OnInit, OnDestroy {
   isOpen = false;
+  notifications: any[] = [];
+  private subs = new Subscription();
 
-  notifications = [
-    {
-      id: 1,
-      type: 'violation',
-      title: 'New traffic violation detected',
-      message: 'Speed violation detected at Zone A-04.',
-      time: '2 min ago',
-      unread: true
-    },
-    {
-      id: 2,
-      type: 'camera',
-      title: 'Camera connection restored',
-      message: 'CAM-04 is back online.',
-      time: '12 min ago',
-      unread: true
-    },
-    {
-      id: 3,
-      type: 'alert',
-      title: 'Traffic anomaly detected',
-      message: 'Unusual traffic activity detected in Zone B.',
-      time: '28 min ago',
-      unread: true
-    },
-    {
-      id: 4,
-      type: 'report',
-      title: 'Daily report generated',
-      message: 'Your traffic intelligence report is ready.',
-      time: '1 hr ago',
-      unread: false
-    }
-  ];
+  constructor(private apiService: ApiService) {}
+
+  ngOnInit(): void {
+    this.loadNotifications();
+    this.subs.add(interval(8000).subscribe(() => this.loadNotifications()));
+    this.subs.add(this.apiService.refreshSignal$.subscribe(() => this.loadNotifications()));
+  }
+
+  ngOnDestroy(): void {
+    this.subs.unsubscribe();
+  }
+
+  loadNotifications(): void {
+    this.apiService.getNotifications().subscribe({
+      next: (res) => {
+        this.notifications = res?.notifications || [];
+      },
+      error: () => {}
+    });
+  }
 
   get unreadCount(): number {
-    return this.notifications.filter(
-      notification => notification.unread
-    ).length;
+    return this.notifications.filter((n) => n.unread).length;
   }
 
   toggle(): void {
     this.isOpen = !this.isOpen;
+    if (this.isOpen) {
+      this.loadNotifications();
+    }
   }
 
   close(): void {
@@ -59,19 +49,15 @@ export class NotificationsComponent {
   }
 
   markAsRead(id: number): void {
-    const notification = this.notifications.find(
-      item => item.id === id
-    );
-
-    if (notification) {
+    const notification = this.notifications.find((item) => item.id === id);
+    if (notification && notification.unread) {
       notification.unread = false;
+      this.apiService.markNotificationRead(id).subscribe({ error: () => {} });
     }
   }
 
   markAllAsRead(): void {
-    this.notifications.forEach(
-      notification => notification.unread = false
-    );
+    this.notifications.forEach((n) => (n.unread = false));
+    this.apiService.markAllNotificationsRead().subscribe({ error: () => {} });
   }
-
 }

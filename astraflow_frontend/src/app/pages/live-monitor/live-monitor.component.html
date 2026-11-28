@@ -152,21 +152,24 @@
       </div>
 
 
-      <div class="camera-feed">
+      <div class="camera-feed" #feedContainer>
 
-        <!-- REAL VIDEO STREAM -->
-        <img [src]="videoStreamUrl" alt="Live Stream" style="width: 100%; height: 100%; object-fit: cover;">
+        <!-- REAL VIDEO STREAM OR ANALYZED IMAGE -->
+        <img
+          [src]="analyzedImageUrl || videoStreamUrl"
+          alt="Live Stream"
+          style="width: 100%; height: 100%; object-fit: cover;">
 
         <!-- Feed overlay -->
 
         <div class="feed-overlay-top">
 
           <span>
-            {{ selectedCamera.id }}
+            {{ selectedCamera.id }} {{ analyzedSummary ? '· ' + analyzedSummary : '' }}
           </span>
 
           <span>
-            AI INFERENCE ACTIVE
+            {{ isAnalyzing ? 'ANALYZING MEDIA...' : (analyzedImageUrl ? 'IMAGE DETECTION RESULT' : 'AI INFERENCE ACTIVE') }}
           </span>
 
         </div>
@@ -175,11 +178,11 @@
         <div class="feed-overlay-bottom">
 
           <span>
-            {{ selectedCamera.vehicles }} objects detected
+            {{ insights.vehicles }} objects detected
           </span>
 
           <span>
-            {{ selectedCamera.fps }} FPS
+            {{ insights.fps }} FPS
           </span>
 
           <span>
@@ -221,7 +224,26 @@
 
         <div class="feed-actions">
 
-          <button type="button">
+          <input #imgInput type="file" accept="image/*" hidden (change)="onImageSelected($event)" />
+          <input #vidInput type="file" accept="video/*" hidden (change)="onVideoSelected($event)" />
+
+          <button type="button" (click)="imgInput.click()">
+            Analyze Image
+          </button>
+
+          <button type="button" (click)="vidInput.click()">
+            Upload Video
+          </button>
+
+          <button type="button" *ngIf="analyzedImageUrl" (click)="backToLiveStream()">
+            Live Stream
+          </button>
+
+          <button type="button" (click)="resetDefaultFeed()">
+            Sample Feed
+          </button>
+
+          <button type="button" (click)="toggleFullscreen()">
             <svg viewBox="0 0 20 20">
               <path d="M5 5h10v10H5z"></path>
               <path d="M8 3v4M12 3v4M8 13v4M12 13v4"></path>
@@ -274,7 +296,7 @@
           <div class="insight-stat">
 
             <span>Vehicles</span>
-            <strong>{{ selectedCamera.vehicles }}</strong>
+            <strong>{{ insights.vehicles }}</strong>
 
             <small>Detected now</small>
 
@@ -284,7 +306,7 @@
           <div class="insight-stat">
 
             <span>Avg. speed</span>
-            <strong>42</strong>
+            <strong>{{ insights.avgSpeed }}</strong>
             <small>km/h</small>
 
           </div>
@@ -293,7 +315,7 @@
           <div class="insight-stat">
 
             <span>Objects</span>
-            <strong>18</strong>
+            <strong>{{ insights.tracked }}</strong>
             <small>Tracked</small>
 
           </div>
@@ -302,7 +324,7 @@
           <div class="insight-stat">
 
             <span>FPS</span>
-            <strong>{{ selectedCamera.fps }}</strong>
+            <strong>{{ insights.fps }}</strong>
             <small>Inference</small>
 
           </div>
@@ -353,15 +375,7 @@
 
           <span>Current load</span>
 
-          <strong>
-            {{
-              selectedCamera.congestion === 'normal'
-                ? '32%'
-                : selectedCamera.congestion === 'moderate'
-                  ? '61%'
-                  : '84%'
-            }}
-          </strong>
+          <strong>{{ insights.congestionLoad }}%</strong>
 
         </div>
 
@@ -380,7 +394,7 @@
           </div>
 
           <span class="healthy-badge">
-            Healthy
+            {{ selectedCamera.status === 'offline' ? 'Offline' : 'Healthy' }}
           </span>
 
         </div>
@@ -393,7 +407,7 @@
               <i></i>
               Video stream
             </span>
-            <strong>Stable</strong>
+            <strong>{{ insights.streamStatus }}</strong>
           </div>
 
           <div>
@@ -401,7 +415,7 @@
               <i></i>
               AI inference
             </span>
-            <strong>Active</strong>
+            <strong>{{ insights.inferenceStatus }}</strong>
           </div>
 
           <div>
@@ -585,7 +599,7 @@
 
         </div>
 
-        <button class="view-all" type="button">
+        <button class="view-all" type="button" (click)="goToViolations()">
           View all
         </button>
 
@@ -622,5 +636,9 @@
     </article>
 
   </section>
+
+  <div class="af-toast success" *ngIf="toastMessage">
+    {{ toastMessage }}
+  </div>
 
 </div>

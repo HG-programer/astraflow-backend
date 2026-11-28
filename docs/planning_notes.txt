@@ -1,0 +1,90 @@
+Bro...ab since UI side hum start kr rahe h... tum bhi Python/AI side ka actual base start kar do...so dono parts parallel chlte rahe...
+Tumhare jo InsightLens prototype h usko directly final project mt samjhna..vo basically starting point h... Hume us concept ko traffic/object detection ke according evolve krna h...
+For now tum ye side handle karo:
+
+• Existing Python/Flask prototype properly run karke samjho....exactly input → model → output kya aa raha h...
+• Check karo traffic video/image ke liye konsa detection model approach use krna better rhega.... Cars, bikes, buses, trucks, pedestrians etc detect hone chahiye...
+• Pehle basic detection working bana do.... input image/video → objects detect → bounding boxes + class + confidence... 
+• Uske baad tracking/counting ka base dekhna.....same vehicle ko multiple frames mai repeatedly count nai hona chahiye..
+• Eventually hume vehicle count, lane/zone-wise count, traffic density, speed estimation and events (wrong-way, etc.) nikalne h... but sb ek sath nai....phele detection + tracking solid karo...
+• Saath mai output ka ek clean format decide krna,,, jise later API ke through Angular ko bhej sakte... For example vehicle type, count, confidence, camera/zone, timestamp etc.
+• Jo bhi actual output/data mil raha ho uska sample merko de dena, bczz hum AstraFlow dashboard ko usi real structure ke according design krenge..
+
+Main meanwhile Angular side pe:
+• AstraFlow ka final UI/UX
+• dashboard structure
+• live monitor
+• vehicle mix/statistics
+• traffic flow/status
+• alerts/activity
+• analytics/reports screens
+• responsive layout
+• reusable components
+sab properly build krenge..
+
+Abhi frontend mai realistic/mock data use kar lenge..but once tumhara detection/API output ready ho jaye...we'll replace that with actual data.
+
+Basically tum AI/CV engine ko strong banao and hum uske around proper product/dashboard build karte h...Then later integration dono milke kar lenge.
+
+Aur plz jo bhi model/approach use kr rhe ho uska reason + limitations bhi note krte rehna,,,,bczz report/research part mai kam aayega....We should build this properly from the start,,,, not just make a good-looking demo...i mean yaa obviously 😭
+
+
+
+
+
+
+
+
+Bro, AstraFlow frontend ka first proper foundation is done 🚦
+
+I’ve created the GitHub repo and pushed the complete Angular project:
+
+"https://github.com/wh0-khushh/astraflow.git" (https://reference-url-citation.invalid/1)
+
+Frontend side abhi ye ready hai:
+
+* Auth screens + routing
+* Dashboard
+* Live Monitor
+* Cameras
+* Violations
+* Analytics
+* Reports
+* Settings
+* Notifications
+* Sidebar / Topbar
+* Responsive UI
+* Reusable components
+* Mock/static data
+* Build issues fixed and production build verified ✅
+* README/documentation bhi add kar diya hai
+
+Abhi intentionally frontend me mock data rakha hai because actual AI output structure decide hona baaki hai.
+
+Tumhari side pe jaise humne discuss kiya tha, ab existing Python/Flask prototype ko properly run + understand karke actual traffic/object detection side start karo.
+
+Priority mujhe lagta hai:
+
+1. Existing prototype understand/run
+2. Basic detection — cars, bikes, buses, trucks, pedestrians etc.
+3. Bounding boxes + class + confidence
+4. Tracking — same vehicle ko multiple frames me repeatedly count na kare
+5. Counting / lane-zone based counting
+6. Traffic density / flow analysis
+7. Later speed + events like wrong-way / illegal parking / red-light etc., depending on feasibility
+8. Most importantly, ek clean structured output decide karna — vehicle type, count, confidence, camera/zone, timestamp etc.
+
+Jo actual output/data structure tumhare side se milega, uske according main dashboard ko real data ke liye adapt kar dungi.
+
+Then integration roughly:
+
+Angular Service → API → Python Backend → AI/CV → JSON → Angular Dashboard
+
+So ab dono sides parallel chal sakte hain. Tum AI/CV engine ko build karo, main frontend ko polish + realistic data structure ke around continue karungi.
+
+And jo model/approach use karoge uska reason + limitations bhi note karte rehna. Final-year research/report me kaam aayega.
+
+Basically ab UI sirf prototype nahi raha — frontend foundation repo me ready hai. Next actual intelligence layer tumhari side se. 😭🤝🏻
+
+Let's actually build this properly now. 🚦
+

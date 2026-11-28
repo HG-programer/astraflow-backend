@@ -202,9 +202,9 @@
 
         </div>
 
-        <button class="select-control" type="button">
+        <button class="select-control" type="button" (click)="cycleZoneFilter()">
 
-          All zones
+          {{ filteredZoneStatus }}
 
           <svg viewBox="0 0 16 16" aria-hidden="true">
             <path d="M4 6l4 4 4-4"></path>
@@ -225,7 +225,9 @@
           class="network-svg"
           viewBox="0 0 800 430"
           preserveAspectRatio="none"
-          aria-label="Simulated traffic network">
+          [style.transform]="'scale(' + mapZoom + ')'"
+          style="transition: transform 0.2s ease;"
+          aria-label="Traffic network">
 
           <!-- major roads -->
 
@@ -347,7 +349,7 @@
 
         <!-- camera labels -->
 
-        <div class="camera-label label-one">
+        <div class="camera-label label-one" style="cursor: pointer;" (click)="openCamera('CAM-01')">
           <span></span>
 
           <svg viewBox="0 0 20 20" aria-hidden="true">
@@ -358,7 +360,7 @@
         </div>
 
 
-        <div class="camera-label label-two">
+        <div class="camera-label label-two" style="cursor: pointer;" (click)="openCamera('CAM-02')">
           <span></span>
 
           <svg viewBox="0 0 20 20" aria-hidden="true">
@@ -369,7 +371,7 @@
         </div>
 
 
-        <div class="camera-label alert-label label-three">
+        <div class="camera-label alert-label label-three" style="cursor: pointer;" (click)="openCamera('CAM-03')">
           <span></span>
 
           <svg viewBox="0 0 20 20" aria-hidden="true">
@@ -380,7 +382,7 @@
         </div>
 
 
-        <div class="camera-label label-four">
+        <div class="camera-label label-four" style="cursor: pointer;" (click)="openCamera('CAM-04')">
           <span></span>
 
           <svg viewBox="0 0 20 20" aria-hidden="true">
@@ -395,13 +397,14 @@
 
         <div class="map-controls">
 
-          <button type="button" aria-label="Zoom in">+</button>
-          <button type="button" aria-label="Zoom out">−</button>
+          <button type="button" aria-label="Zoom in" (click)="zoomIn()">+</button>
+          <button type="button" aria-label="Zoom out" (click)="zoomOut()">−</button>
 
           <button
             class="locate-button"
             type="button"
-            aria-label="Center map">
+            aria-label="Center map"
+            (click)="resetZoom()">
 
             <svg viewBox="0 0 20 20" aria-hidden="true">
               <circle cx="10" cy="10" r="5"></circle>
@@ -511,8 +514,8 @@
 
 
         <div class="camera-overlay-bottom">
-          <span>18 objects detected</span>
-          <span>28 FPS</span>
+          <span>{{ liveTrackedCount }} objects detected</span>
+          <span>{{ liveFps }} FPS</span>
         </div>
 
       </div>
@@ -525,7 +528,7 @@
           <span>Sector 12 · Main Road</span>
         </div>
 
-        <button class="text-action" type="button">
+        <button class="text-action" type="button" (click)="navigateTo('/live-monitor')">
 
           View monitor
 
@@ -772,7 +775,7 @@
 
             <polygon
               class="flow-area"
-              points="0,142 35,135 70,126 105,113 140,88 175,102 210,121 245,115 280,72 315,51 350,68 385,61 420,82 455,96 455,180 0,180">
+              [attr.points]="flowAreaPoints">
             </polygon>
 
 
@@ -855,10 +858,10 @@
 
         <div class="status-donut">
 
-          <div class="donut">
+          <div class="donut" [style.background]="statusDonutStyle">
 
             <div class="donut-center">
-              <strong>68%</strong>
+              <strong>{{ statusBreakdown.normal }}%</strong>
               <span>Normal</span>
             </div>
 
@@ -874,7 +877,7 @@
               <i class="status-green"></i>
               Normal
             </span>
-            <strong>68%</strong>
+            <strong>{{ statusBreakdown.normal }}%</strong>
           </div>
 
 
@@ -883,7 +886,7 @@
               <i class="status-yellow"></i>
               Moderate
             </span>
-            <strong>22%</strong>
+            <strong>{{ statusBreakdown.moderate }}%</strong>
           </div>
 
 
@@ -892,7 +895,7 @@
               <i class="status-red"></i>
               Congested
             </span>
-            <strong>10%</strong>
+            <strong>{{ statusBreakdown.congested }}%</strong>
           </div>
 
         </div>
@@ -929,7 +932,7 @@
         </div>
 
 
-        <button class="view-all" type="button">
+        <button class="view-all" type="button" (click)="navigateTo('/violations')">
           View all
         </button>
 
@@ -1065,7 +1068,7 @@
 
       <div class="action-list">
 
-        <button class="action-button" type="button">
+        <button class="action-button" type="button" (click)="navigateTo('/live-monitor')">
 
           <div class="action-icon blue-action">
 
@@ -1088,7 +1091,7 @@
         </button>
 
 
-        <button class="action-button" type="button">
+        <button class="action-button" type="button" (click)="navigateTo('/reports')">
 
           <div class="action-icon violet-action">
 
@@ -1112,7 +1115,7 @@
         </button>
 
 
-        <button class="action-button" type="button">
+        <button class="action-button" type="button" (click)="navigateTo('/cameras')">
 
           <div class="action-icon cyan-action">
 
@@ -1135,7 +1138,7 @@
         </button>
 
 
-        <button class="action-button" type="button">
+        <button class="action-button" type="button" (click)="navigateTo('/violations')">
 
           <div class="action-icon red-action">
 

@@ -57,8 +57,8 @@
 
       <div>
         <span>Total reports</span>
-        <strong>24</strong>
-        <small>Generated this month</small>
+        <strong>{{ totalReportsCount }}</strong>
+        <small>Stored in workspace</small>
       </div>
 
     </article>
@@ -76,7 +76,7 @@
 
       <div>
         <span>Traffic reports</span>
-        <strong>12</strong>
+        <strong>{{ trafficReportsCount }}</strong>
         <small>Network analytics</small>
       </div>
 
@@ -95,7 +95,7 @@
 
       <div>
         <span>Violation reports</span>
-        <strong>07</strong>
+        <strong>{{ violationReportsCount }}</strong>
         <small>Detection events</small>
       </div>
 
@@ -113,8 +113,8 @@
 
       <div>
         <span>Exports</span>
-        <strong>18</strong>
-        <small>PDF & CSV files</small>
+        <strong>{{ exportsCount }}</strong>
+        <small>CSV & JSON files</small>
       </div>
 
     </article>
@@ -260,13 +260,13 @@
 
       </div>
 
-      <button class="filter-button" type="button">
+      <button class="filter-button" type="button" (click)="cycleTypeFilter()">
 
         <svg viewBox="0 0 20 20">
           <path d="M4 5h12M6 10h8M8 15h4"></path>
         </svg>
 
-        Filter
+        {{ selectedType }}
 
       </button>
 
@@ -291,7 +291,7 @@
 
       <div
         class="report-row"
-        *ngFor="let report of reports">
+        *ngFor="let report of filteredReports">
 
         <div class="report-name">
 
@@ -398,7 +398,7 @@
 
       <article
         class="mobile-report"
-        *ngFor="let report of reports">
+        *ngFor="let report of filteredReports">
 
         <div class="mobile-report-top">
 
@@ -508,5 +508,36 @@
     </div>
 
   </section>
+
+  <!-- VIEW REPORT MODAL -->
+  <div class="af-modal-backdrop" *ngIf="viewingReport" (click)="closeReportModal()">
+    <div class="af-modal" (click)="$event.stopPropagation()">
+      <div class="af-modal-header">
+        <h3>{{ viewingReport.name }}</h3>
+        <button type="button" class="af-close-btn" (click)="closeReportModal()">×</button>
+      </div>
+      <div class="af-form-grid">
+        <div><strong>Type:</strong> {{ viewingReport.type }} · <strong>Period:</strong> {{ viewingReport.period }}</div>
+        <div><strong>Generated:</strong> {{ viewingReport.generated }} · <strong>Format:</strong> {{ viewingReport.format }}</div>
+        <div *ngIf="viewingReport.summary">
+          <strong>Metrics Summary:</strong>
+          <ul style="margin: 8px 0 0; padding-left: 18px;">
+            <li *ngIf="viewingReport.summary.totalVehicles !== undefined">Total Vehicles: {{ viewingReport.summary.totalVehicles }}</li>
+            <li *ngIf="viewingReport.summary.networkEfficiency !== undefined">Network Efficiency: {{ viewingReport.summary.networkEfficiency }}%</li>
+            <li *ngIf="viewingReport.summary.totalViolations !== undefined">Total Violations: {{ viewingReport.summary.totalViolations }} ({{ viewingReport.summary.openViolations ?? 0 }} open)</li>
+            <li *ngIf="viewingReport.summary.activeCameras !== undefined">Active Cameras: {{ viewingReport.summary.activeCameras }}</li>
+          </ul>
+        </div>
+      </div>
+      <div class="af-modal-actions">
+        <button type="button" class="af-btn" (click)="closeReportModal()">Close</button>
+        <button type="button" class="af-btn af-btn-primary" (click)="downloadReport(viewingReport)">Download {{ viewingReport.format }}</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="af-toast success" *ngIf="toastMessage">
+    {{ toastMessage }}
+  </div>
 
 </div>

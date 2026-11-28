@@ -1,0 +1,35 @@
+# Python
+**/__pycache__/
+*.py[cod]
+*$py.class
+*.Python
+venv/
+.venv/
+env/
+*.egg-info/
+*.log
+*.sqlite3
+*.db
+
+# Runtime uploads & generated exports
+astraflow_backend/uploads/
+astraflow_backend/exports/
+
+# Node / Angular
+**/node_modules/
+**/dist/
+**/.angular/
+**/out-tsc/
+**/coverage/
+npm-debug.log*
+yarn-error.log*
+
+# Environment & Secrets
+.env
+*.env
+
+# IDE & OS
+.idea/
+.DS_Store
+Thumbs.db
+*.sublime-workspace

@@ -1,13 +1,14 @@
-import { Component } from '@angular/core';
-import { Router } from '@angular/router';
+import { Component, OnInit } from '@angular/core';
+import { ActivatedRoute, Router } from '@angular/router';
+import { AuthService } from 'src/app/core/services/auth.service';
 
 @Component({
   selector: 'app-reset-password',
   templateUrl: './reset-password.component.html',
   styleUrls: ['./reset-password.component.css']
 })
-export class ResetPasswordComponent {
-
+export class ResetPasswordComponent implements OnInit {
+  token = '';
   newPassword = '';
   confirmPassword = '';
 
@@ -18,11 +19,16 @@ export class ResetPasswordComponent {
   errorMessage = '';
 
   constructor(
+    private authService: AuthService,
+    private route: ActivatedRoute,
     private router: Router
   ) {}
 
-  resetPassword(): void {
+  ngOnInit(): void {
+    this.token = this.route.snapshot.queryParamMap.get('token') || '';
+  }
 
+  resetPassword(): void {
     this.submitted = true;
     this.errorMessage = '';
 
@@ -41,22 +47,19 @@ export class ResetPasswordComponent {
       return;
     }
 
-    /*
-     * BACKEND INTEGRATION
-     * -------------------
-     * Later Harshit will provide the reset-password API.
-     *
-     * Example:
-     *
-     * this.authService.resetPassword({
-     *   token: this.token,
-     *   password: this.newPassword
-     * }).subscribe(...)
-     *
-     * For now we only validate the frontend form.
-     */
+    if (!this.token) {
+      this.errorMessage = 'Missing reset token. Request a new reset link from Forgot Password.';
+      return;
+    }
 
-    this.router.navigate(['/login']);
+    this.authService.resetPassword(this.token, this.newPassword).subscribe({
+      next: () => {
+        this.router.navigate(['/login']);
+      },
+      error: (err) => {
+        this.errorMessage = err?.error?.error || 'Could not reset password.';
+      }
+    });
   }
 
   toggleNewPassword(): void {
@@ -70,5 +73,4 @@ export class ResetPasswordComponent {
   goToLogin(): void {
     this.router.navigate(['/login']);
   }
-
 }

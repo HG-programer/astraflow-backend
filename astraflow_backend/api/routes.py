@@ -1,78 +1,97 @@
-from flask import Blueprint, request, jsonify, Response
+"""REST API blueprint for AstraFlow frontend, CV inference, streaming, and persistence."""
+
 import base64
+import csv
+import io
+import json
+import os
+import threading
+from datetime import datetime
+from typing import Optional
+
 import cv2
 import numpy as np
-from datetime import datetime
-import os
-import time
+from flask import Blueprint, Response, current_app, jsonify, request
+from werkzeug.utils import secure_filename
 
+from ..database import Database
+from ..engine.analytics import (
+    build_analytics_payload,
+    build_dashboard_payload,
+    build_live_monitor_payload,
+)
 from ..engine.detector import TrafficDetector
+from ..engine.stream_manager import StreamManager
 from ..engine.traffic_tracker import TrafficTracker
-from ..engine.analytics import TrafficAnalytics
+from ..paths import SAMPLE_DATA_DIR, UPLOADS_DIR, resolve_media_path
 
 api_bp = Blueprint("api", __name__)
 
-# Initialize AI and Analytics singletons
-detector = TrafficDetector()
-tracker = TrafficTracker(speed_limit_kmh=50.0)
-analytics = TrafficAnalytics()
+_detector_lock = threading.Lock()
+_detector_instance: Optional[TrafficDetector] = None
+_frame_tracker_lock = threading.Lock()
+_frame_tracker_instance: Optional[TrafficTracker] = None
 
-def generate_video_frames():
-    """Generator function that continuously yields processed video frames."""
-    # Use the test video we just created
-    video_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "2165-155327596.mp4"))
-    
-    if not os.path.exists(video_path):
-        # Fallback to empty grey frame if video not found
-        while True:
-            frame = np.zeros((720, 1280, 3), dtype=np.uint8)
-            frame[:] = (100, 100, 100)
-            cv2.putText(frame, "Video Not Found", (400, 360), cv2.FONT_HERSHEY_SIMPLEX, 2, (0, 0, 255), 3)
-            _, buffer = cv2.imencode('.jpg', frame)
-            yield (b'--frame\r\n' b'Content-Type: image/jpeg\r\n\r\n' + buffer.tobytes() + b'\r\n')
-            time.sleep(1)
-            
-    cap = cv2.VideoCapture(video_path)
-    while True:
-        ret, frame = cap.read()
-        if not ret:
-            # Loop video
-            cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
-            continue
-            
-        result = tracker.process_frame(frame, conf_thresh=0.25)
-        annotated = result["annotated_frame"]
-        
-        # Update analytics for dashboard
-        analytics.update_zone_vehicle_count("CAM-01", result["active_count"])
-        for vio in result["new_violations"]:
-            analytics.record_event(
-                event_type=vio["type"],
-                location=f"CAM-01 · {vio['vehicleType']}",
-                severity=vio["severity"],
-                icon="speed" if "Speed" in vio["type"] else "wrong-way"
-            )
-            
-        _, buffer = cv2.imencode('.jpg', annotated)
-        frame_bytes = buffer.tobytes()
-        
-        yield (b'--frame\r\n'
-               b'Content-Type: image/jpeg\r\n\r\n' + frame_bytes + b'\r\n')
 
-@api_bp.route("/video_feed", methods=["GET"])
-def video_feed():
-    """Live MJPEG video streaming endpoint."""
-    return Response(generate_video_frames(), mimetype='multipart/x-mixed-replace; boundary=frame')
+def _get_db() -> Database:
+    return current_app.config["ASTRAFLOW_DB"]
 
+
+def _get_streams() -> StreamManager:
+    return current_app.config["ASTRAFLOW_STREAMS"]
+
+
+def _get_detector() -> TrafficDetector:
+    global _detector_instance
+    with _detector_lock:
+        if _detector_instance is None:
+            _detector_instance = TrafficDetector()
+        return _detector_instance
+
+
+def _get_frame_tracker() -> TrafficTracker:
+    global _frame_tracker_instance
+    with _frame_tracker_lock:
+        if _frame_tracker_instance is None:
+            speed_limit = float(_get_db().get_settings().get("speedLimitKmh", 50))
+            _frame_tracker_instance = TrafficTracker(speed_limit_kmh=speed_limit)
+        return _frame_tracker_instance
+
+
+def _extract_bearer_token() -> Optional[str]:
+    auth_header = request.headers.get("Authorization", "")
+    if auth_header.startswith("Bearer "):
+        return auth_header[7:].strip()
+    return None
+
+
+def _current_user():
+    return _get_db().get_user_by_token(_extract_bearer_token())
+
+
+# =========================================================
+# HEALTH & LIVE MJPEG VIDEO STREAM
+# =========================================================
 
 @api_bp.route("/health", methods=["GET"])
 def health():
     return jsonify({
         "status": "healthy",
         "service": "AstraFlow AI & Backend Engine",
-        "version": "1.0.0",
-        "timestamp": datetime.now().isoformat()
+        "version": "2.0.0",
+        "timestamp": datetime.now().isoformat(),
     })
+
+
+@api_bp.route("/video_feed", methods=["GET"])
+def video_feed():
+    """Live MJPEG video stream for a selected camera."""
+    camera_id = request.args.get("camera_id", "CAM-01")
+    streams = _get_streams()
+    return Response(
+        streams.iter_mjpeg_frames(camera_id),
+        mimetype="multipart/x-mixed-replace; boundary=frame",
+    )
 
 
 # =========================================================
@@ -81,301 +100,538 @@ def health():
 
 @api_bp.route("/detect/image", methods=["POST"])
 def detect_image():
-    """
-    Inference endpoint for static image analysis.
-    Accepts multipart file 'image' or 'imageFile', or JSON with 'image_base64'.
-    Returns structured vehicle detections and base64 visualization.
-    """
+    """Run YOLOv8 inference on an uploaded image or sample file."""
     image_bytes = None
+    source_name = "Uploaded Image"
 
     if "imageFile" in request.files:
-        image_bytes = request.files["imageFile"].read()
+        f = request.files["imageFile"]
+        source_name = f.filename or source_name
+        image_bytes = f.read()
     elif "image" in request.files:
-        image_bytes = request.files["image"].read()
+        f = request.files["image"]
+        source_name = f.filename or source_name
+        image_bytes = f.read()
     elif request.is_json and "image_base64" in request.json:
         raw_b64 = request.json["image_base64"]
         if "," in raw_b64:
             raw_b64 = raw_b64.split(",")[1]
         image_bytes = base64.b64decode(raw_b64)
+    elif request.is_json and "sample" in request.json:
+        sample_path = resolve_media_path(request.json["sample"])
+        if sample_path.exists():
+            source_name = sample_path.name
+            image_bytes = sample_path.read_bytes()
 
     if not image_bytes:
-        return jsonify({"error": "No valid image provided. Send multipart 'imageFile' or JSON 'image_base64'"}), 400
+        return jsonify({"error": "No valid image provided. Send multipart 'imageFile' or JSON 'image_base64'."}), 400
 
     try:
-        conf_thresh = float(request.args.get("conf", 0.25))
-        result = detector.detect_image(image_bytes, conf_thresh=conf_thresh)
+        db = _get_db()
+        conf_thresh = float(request.args.get("conf", db.get_confidence_threshold()))
+        result = _get_detector().detect_image(image_bytes, conf_thresh=conf_thresh)
 
-        # Record activity event in analytics
-        if result["total_vehicles"] > 0:
-            top_type = result["vehicle_mix"][0]["label"] if result["vehicle_mix"] else "Vehicle"
-            analytics.record_event(
-                event_type=f"{result['total_vehicles']} Vehicles Detected",
-                location="CAM-01 · Processed Feed",
-                severity="normal",
-                icon="vehicle"
-            )
-
-        return jsonify({
-            "status": "success",
-            "data": result
-        })
-    except Exception as e:
-        import traceback
-        traceback.print_exc()
-        return jsonify({"error": f"Detection failed: {str(e)}"}), 500
+        db.add_event(
+            event_type=f"{result['total_vehicles']} Vehicles Detected",
+            title="Image AI Analysis Completed",
+            message=f"Detected {result['total_vehicles']} traffic object(s) in {source_name}.",
+            location=f"AI Upload · {source_name}",
+            severity="normal",
+            icon="vehicle",
+            notif_type="report",
+        )
+        return jsonify({"status": "success", "data": result})
+    except Exception as exc:
+        return jsonify({"error": f"Detection failed: {exc}"}), 500
 
 
 @api_bp.route("/track/frame", methods=["POST"])
 def track_frame():
-    """
-    Frame-by-frame Multi-Object Tracking endpoint.
-    Maintains persistent vehicle IDs, speeds, and triggers violations.
-    """
+    """Single-frame ByteTrack multi-object tracking endpoint."""
     if "frame" not in request.files:
         return jsonify({"error": "No 'frame' file found in request"}), 400
 
     file_bytes = request.files["frame"].read()
     nparr = np.frombuffer(file_bytes, np.uint8)
     frame = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
+    if frame is None:
+        return jsonify({"error": "Invalid image frame"}), 400
 
     camera_id = request.args.get("camera_id", "CAM-01")
     camera_name = request.args.get("camera_name", "Central Junction")
-    conf_thresh = float(request.args.get("conf", 0.25))
+    db = _get_db()
+    conf_thresh = float(request.args.get("conf", db.get_confidence_threshold()))
 
     try:
-        tracking_result = tracker.process_frame(
-            frame=frame,
-            camera_id=camera_id,
-            camera_name=camera_name,
-            conf_thresh=conf_thresh
-        )
-
-        # Update zone analytics
-        analytics.update_zone_vehicle_count(
-            zone_id=camera_id,
-            count=tracking_result["active_count"]
-        )
-
-        # Record any new violations
-        for vio in tracking_result["new_violations"]:
-            analytics.record_event(
-                event_type=vio["type"],
-                location=f"{vio['camera']} · {vio['vehicleType']}",
-                severity=vio["severity"],
-                icon="speed" if "Speed" in vio["type"] else "wrong-way"
+        tracker = _get_frame_tracker()
+        with _frame_tracker_lock:
+            result = tracker.process_frame(
+                frame=frame,
+                camera_id=camera_id,
+                camera_name=camera_name,
+                conf_thresh=conf_thresh,
             )
 
-        # Convert annotated frame to base64
-        _, buffer = cv2.imencode(".jpg", tracking_result["annotated_frame"])
-        frame_b64 = base64.b64encode(buffer).decode("utf-8")
+        db.update_camera_telemetry(camera_id, result["active_count"], result["avg_speed"])
+        for vio in result["new_violations"]:
+            db.add_violation(vio)
+            db.add_event(
+                event_type=vio["type"],
+                title=f"{vio['type']} ({vio['camera']})",
+                message=vio["description"],
+                location=f"{vio['camera']} · {vio['vehicleType']}",
+                severity=vio["severity"],
+                icon="speed" if "Speed" in vio["type"] else "wrong-way",
+                notif_type="violation",
+            )
 
+        _, buffer = cv2.imencode(".jpg", result["annotated_frame"])
+        frame_b64 = base64.b64encode(buffer).decode("utf-8")
         return jsonify({
             "status": "success",
-            "active_count": tracking_result["active_count"],
-            "total_unique_count": tracking_result["total_unique_count"],
-            "active_detections": tracking_result["active_detections"],
-            "new_violations": tracking_result["new_violations"],
-            "annotated_frame_base64": f"data:image/jpeg;base64,{frame_b64}"
+            "active_count": result["active_count"],
+            "total_unique_count": result["total_unique_count"],
+            "active_detections": result["active_detections"],
+            "new_violations": result["new_violations"],
+            "annotated_frame_base64": f"data:image/jpeg;base64,{frame_b64}",
         })
-    except Exception as e:
-        return jsonify({"error": f"Tracking failed: {str(e)}"}), 500
+    except Exception as exc:
+        return jsonify({"error": f"Tracking failed: {exc}"}), 500
 
 
 # =========================================================
-# ASTRAFLOW ANGULAR DASHBOARD ENDPOINTS
+# DASHBOARD & LIVE MONITOR ENDPOINTS
 # =========================================================
 
 @api_bp.route("/dashboard", methods=["GET"])
 def get_dashboard():
-    """Returns complete payload for DashboardComponent."""
-    total_tracked = len(tracker.unique_vehicle_ids)
-    display_total = total_tracked if total_tracked > 0 else 248
-    alerts_count = len(tracker.violations) if tracker.violations else 12
-
-    metrics = analytics.get_dashboard_metrics(
-        live_total_vehicles=display_total,
-        live_alerts_count=alerts_count
-    )
-
-    # Vehicle types mix
-    vehicle_types = [
-        {"label": "Cars", "count": 124, "percentage": 50, "icon": "car", "accent": "blue"},
-        {"label": "Bikes", "count": 42, "percentage": 17, "icon": "bike", "accent": "amber"},
-        {"label": "Buses", "count": 18, "percentage": 7, "icon": "bus", "accent": "violet"},
-        {"label": "Trucks", "count": 8, "percentage": 3, "icon": "truck", "accent": "red"},
-        {"label": "Other", "count": 56, "percentage": 23, "icon": "other", "accent": "slate"}
-    ]
-
-    # Live camera detections sample matching AstraFlow CameraDetection model
-    active_dets = [
-        {"label": "CAR", "confidence": 94, "trackingId": "094", "x": 34, "y": 58, "width": 16, "height": 23, "type": "car"},
-        {"label": "CAR", "confidence": 91, "trackingId": "091", "x": 56, "y": 35, "width": 13, "height": 21, "type": "car"},
-        {"label": "BUS", "confidence": 89, "trackingId": "089", "x": 69, "y": 43, "width": 15, "height": 28, "type": "bus"}
-    ]
-
-    return jsonify({
-        "currentDate": datetime.now().strftime("%d %b %Y"),
-        "dashboardMetrics": metrics,
-        "vehicleTypes": vehicle_types,
-        "trafficZones": analytics.get_zones(),
-        "events": analytics.get_recent_events(),
-        "detections": active_dets
-    })
+    range_key = request.args.get("range", "24H")
+    return jsonify(build_dashboard_payload(_get_db(), _get_streams(), range_key=range_key))
 
 
 @api_bp.route("/live-monitor", methods=["GET"])
 def get_live_monitor():
-    """Returns payload for LiveMonitorComponent."""
-    cameras = [
-        {"id": "CAM-01", "name": "Central Junction", "location": "Sector 12 · Main Road", "status": "online", "vehicles": 72, "fps": 28, "congestion": "normal"},
-        {"id": "CAM-02", "name": "North Avenue", "location": "Sector 8 · North Corridor", "status": "online", "vehicles": 48, "fps": 30, "congestion": "normal"},
-        {"id": "CAM-03", "name": "East Corridor", "location": "Sector 15 · East Road", "status": "warning", "vehicles": 83, "fps": 26, "congestion": "congested"},
-        {"id": "CAM-04", "name": "South Junction", "location": "Sector 4 · South Road", "status": "online", "vehicles": 45, "fps": 29, "congestion": "normal"}
-    ]
-
-    detections = [
-        {"id": "094", "type": "car", "confidence": 94, "speed": 42, "lane": "Lane 02", "status": "normal"},
-        {"id": "091", "type": "car", "confidence": 91, "speed": 51, "lane": "Lane 01", "status": "warning"},
-        {"id": "089", "type": "bus", "confidence": 89, "speed": 38, "lane": "Lane 03", "status": "normal"},
-        {"id": "087", "type": "bike", "confidence": 96, "speed": 46, "lane": "Lane 02", "status": "normal"},
-        {"id": "081", "type": "truck", "confidence": 92, "speed": 34, "lane": "Lane 03", "status": "normal"}
-    ]
-
-    activities = [
-        {"type": "Speed threshold exceeded", "camera": "CAM-01 · Car", "time": "10:42 AM", "severity": "critical"},
-        {"type": "Vehicle detected", "camera": "CAM-01 · Bus", "time": "10:41 AM", "severity": "normal"},
-        {"type": "Possible congestion", "camera": "CAM-01 · Lane 03", "time": "10:39 AM", "severity": "warning"},
-        {"type": "Vehicle detected", "camera": "CAM-01 · Bike", "time": "10:37 AM", "severity": "normal"}
-    ]
-
-    return jsonify({
-        "cameras": cameras,
-        "detections": detections,
-        "activities": activities
-    })
-
-
-@api_bp.route("/violations", methods=["GET"])
-def get_violations():
-    """Returns list of violations matching ViolationsComponent."""
-    default_violations = [
-        {
-            "id": "VIO-1042",
-            "type": "Speed Threshold Exceeded",
-            "description": "Vehicle exceeded the configured speed limit",
-            "location": "Central Junction",
-            "camera": "CAM-01",
-            "vehicle": "MH 12 AB 4821",
-            "vehicleType": "Car",
-            "time": "10:39 AM",
-            "date": datetime.now().strftime("%d %b %Y"),
-            "severity": "critical",
-            "status": "open",
-            "confidence": 96
-        },
-        {
-            "id": "VIO-1041",
-            "type": "Wrong-Way Movement",
-            "description": "Vehicle detected moving against traffic direction",
-            "location": "South Junction",
-            "camera": "CAM-04",
-            "vehicle": "JH 05 CD 2190",
-            "vehicleType": "Car",
-            "time": "10:32 AM",
-            "date": datetime.now().strftime("%d %b %Y"),
-            "severity": "critical",
-            "status": "open",
-            "confidence": 91
-        },
-        {
-            "id": "VIO-1040",
-            "type": "Vehicle Detection",
-            "description": "Vehicle entered a monitored restricted zone",
-            "location": "East Corridor",
-            "camera": "CAM-03",
-            "vehicle": "JH 01 EF 7824",
-            "vehicleType": "Bus",
-            "time": "10:27 AM",
-            "date": datetime.now().strftime("%d %b %Y"),
-            "severity": "warning",
-            "status": "reviewed",
-            "confidence": 89
-        },
-        {
-            "id": "VIO-1039",
-            "type": "Speed Threshold Exceeded",
-            "description": "Vehicle exceeded the configured speed limit",
-            "location": "North Avenue",
-            "camera": "CAM-02",
-            "vehicle": "BR 01 GH 4421",
-            "vehicleType": "Bike",
-            "time": "10:21 AM",
-            "date": datetime.now().strftime("%d %b %Y"),
-            "severity": "warning",
-            "status": "open",
-            "confidence": 94
-        }
-    ]
-
-    # Combine recorded live violations with default log
-    all_violations = tracker.violations + default_violations
-    return jsonify({"violations": all_violations})
-
-
-@api_bp.route("/analytics", methods=["GET"])
-def get_analytics():
-    """Returns analytics payload matching AnalyticsComponent."""
-    return jsonify({
-        "currentDate": datetime.now().strftime("%d %b %Y"),
-        "kpiMetrics": [
-            {"label": "Total Vehicles", "value": "248", "change": "+12.4%", "trend": "up", "icon": "vehicles", "accent": "blue"},
-            {"label": "Average Speed", "value": "42", "unit": "km/h", "change": "+8.2%", "trend": "up", "icon": "speed", "accent": "violet"},
-            {"label": "Avg. Journey Time", "value": "08:42", "change": "-6.8%", "trend": "down", "icon": "duration", "accent": "cyan"},
-            {"label": "Traffic Alerts", "value": "12", "change": "+3.0%", "trend": "up", "icon": "alerts", "accent": "red"}
-        ],
-        "vehicleDistribution": [
-            {"label": "Cars", "count": 124, "percentage": 50, "accent": "blue"},
-            {"label": "Bikes", "count": 42, "percentage": 17, "accent": "amber"},
-            {"label": "Buses", "count": 18, "percentage": 7, "accent": "violet"},
-            {"label": "Trucks", "count": 8, "percentage": 3, "accent": "red"},
-            {"label": "Other", "count": 56, "percentage": 23, "accent": "slate"}
-        ],
-        "zones": analytics.get_zone_performance()
-    })
+    camera_id = request.args.get("camera_id", "CAM-01")
+    return jsonify(build_live_monitor_payload(_get_db(), _get_streams(), camera_id=camera_id))
 
 
 # =========================================================
-# AUTHENTICATION ENDPOINTS (FOR ANGULAR AUTH SERVICE)
+# CAMERAS CRUD & VIDEO SOURCE UPLOAD
+# =========================================================
+
+@api_bp.route("/cameras", methods=["GET"])
+def list_cameras():
+    return jsonify({"cameras": _get_db().list_cameras()})
+
+
+@api_bp.route("/cameras", methods=["POST"])
+def create_camera():
+    payload = request.get_json(silent=True) or {}
+    if not payload.get("name"):
+        return jsonify({"error": "Camera name is required."}), 400
+    try:
+        cam = _get_db().add_camera(payload)
+        _get_db().add_event(
+            event_type="Camera registered",
+            title="New camera added",
+            message=f"{cam['id']} ({cam['name']}) connected in {cam['zone']}.",
+            location=f"{cam['id']} · {cam['name']}",
+            severity="normal",
+            icon="camera",
+            notif_type="camera",
+        )
+        return jsonify({"camera": cam}), 201
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+
+@api_bp.route("/cameras/<camera_id>", methods=["PATCH"])
+def update_camera(camera_id: str):
+    payload = request.get_json(silent=True) or {}
+    cam = _get_db().update_camera(camera_id, payload)
+    if not cam:
+        return jsonify({"error": "Camera not found."}), 404
+    _get_streams().restart_camera(camera_id)
+    if payload.get("status") == "offline":
+        _get_db().add_event(
+            event_type="Camera offline",
+            title="Camera disconnected",
+            message=f"{cam['id']} ({cam['name']}) was marked offline.",
+            location=f"{cam['id']} · {cam['name']}",
+            severity="warning",
+            icon="camera",
+            notif_type="camera",
+        )
+    return jsonify({"camera": cam})
+
+
+@api_bp.route("/cameras/<camera_id>", methods=["DELETE"])
+def delete_camera(camera_id: str):
+    if not _get_db().delete_camera(camera_id):
+        return jsonify({"error": "Camera not found."}), 404
+    return jsonify({"status": "deleted", "id": camera_id})
+
+
+@api_bp.route("/cameras/refresh", methods=["POST"])
+def refresh_cameras():
+    cameras = _get_db().list_cameras()
+    return jsonify({"cameras": cameras, "refreshedAt": datetime.now().isoformat()})
+
+
+@api_bp.route("/cameras/<camera_id>/video", methods=["POST"])
+def upload_camera_video(camera_id: str):
+    """Attach an uploaded video file (or reset to default sample) to a camera stream."""
+    db = _get_db()
+    cam = db.get_camera(camera_id)
+    if not cam:
+        return jsonify({"error": "Camera not found."}), 404
+
+    if request.is_json and request.json.get("resetDefault"):
+        updated = db.update_camera(camera_id, {"videoSource": "2165-155327596.mp4", "status": "online", "stream": "live"})
+        _get_streams().restart_camera(camera_id)
+        return jsonify({"status": "success", "camera": updated})
+
+    video_file = request.files.get("videoFile") or request.files.get("video")
+    if not video_file or not video_file.filename:
+        return jsonify({"error": "No video file provided."}), 400
+
+    os.makedirs(UPLOADS_DIR, exist_ok=True)
+    safe_name = f"{camera_id.lower()}_{secure_filename(video_file.filename)}"
+    save_path = UPLOADS_DIR / safe_name
+    video_file.save(str(save_path))
+
+    updated = db.update_camera(camera_id, {"videoSource": safe_name, "status": "online", "stream": "live"})
+    _get_streams().restart_camera(camera_id)
+    db.add_event(
+        event_type="Video stream updated",
+        title="Custom video feed active",
+        message=f"Running YOLOv8 + ByteTrack on {video_file.filename} via {camera_id}.",
+        location=f"{camera_id} · {cam['name']}",
+        severity="normal",
+        icon="camera",
+        notif_type="camera",
+    )
+    return jsonify({"status": "success", "camera": updated, "filename": safe_name})
+
+
+# =========================================================
+# VIOLATIONS CRUD & CSV EXPORT
+# =========================================================
+
+@api_bp.route("/violations", methods=["GET"])
+def get_violations():
+    severity = request.args.get("severity")
+    status = request.args.get("status")
+    search = request.args.get("search")
+    violations = _get_db().list_violations(severity=severity, status=status, search=search)
+    return jsonify({"violations": violations})
+
+
+@api_bp.route("/violations/<violation_id>", methods=["PATCH"])
+def update_violation(violation_id: str):
+    payload = request.get_json(silent=True) or {}
+    new_status = payload.get("status", "reviewed")
+    try:
+        updated = _get_db().update_violation_status(violation_id, new_status)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+    if not updated:
+        return jsonify({"error": "Violation not found."}), 404
+    return jsonify({"violation": updated})
+
+
+@api_bp.route("/violations/export", methods=["GET"])
+def export_violations():
+    violations = _get_db().list_violations(
+        severity=request.args.get("severity"),
+        status=request.args.get("status"),
+        search=request.args.get("search"),
+    )
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(["ID", "Type", "Description", "Location", "Camera", "Vehicle", "VehicleType", "Time", "Date", "Severity", "Status", "Confidence"])
+    for v in violations:
+        writer.writerow([
+            v["id"], v["type"], v["description"], v["location"], v["camera"],
+            v["vehicle"], v["vehicleType"], v["time"], v["date"], v["severity"], v["status"], v["confidence"],
+        ])
+    return Response(
+        buf.getvalue(),
+        mimetype="text/csv",
+        headers={"Content-Disposition": "attachment; filename=astraflow_violations.csv"},
+    )
+
+
+# =========================================================
+# ANALYTICS & EXPORT
+# =========================================================
+
+@api_bp.route("/analytics", methods=["GET"])
+def get_analytics():
+    range_key = request.args.get("range", "24H")
+    zone_filter = request.args.get("zone", "all")
+    return jsonify(build_analytics_payload(_get_db(), _get_streams(), range_key=range_key, zone_filter=zone_filter))
+
+
+@api_bp.route("/analytics/export", methods=["GET"])
+def export_analytics():
+    range_key = request.args.get("range", "24H")
+    zone_filter = request.args.get("zone", "all")
+    payload = build_analytics_payload(_get_db(), _get_streams(), range_key=range_key, zone_filter=zone_filter)
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(["Zone ID", "Zone Name", "Vehicles", "Avg Speed (km/h)", "Status"])
+    for z in payload["zones"]:
+        writer.writerow([z["id"], z["name"], z["vehicles"], z["speed"], z["statusLabel"]])
+    return Response(
+        buf.getvalue(),
+        mimetype="text/csv",
+        headers={"Content-Disposition": f"attachment; filename=astraflow_analytics_{range_key}.csv"},
+    )
+
+
+# =========================================================
+# REPORTS GENERATION & DOWNLOAD
+# =========================================================
+
+@api_bp.route("/reports", methods=["GET"])
+def list_reports():
+    report_type = request.args.get("type")
+    return jsonify({"reports": _get_db().list_reports(report_type=report_type)})
+
+
+@api_bp.route("/reports/generate", methods=["POST"])
+def generate_report():
+    payload = request.get_json(silent=True) or {}
+    report_type = payload.get("type", "Traffic Summary")
+    if report_type == "All reports":
+        report_type = "Traffic Summary"
+    period = payload.get("period", "Last 7 days")
+    fmt = payload.get("format", "CSV").upper()
+
+    db = _get_db()
+    cameras = db.list_cameras()
+    violations = db.list_violations()
+    vio_counts = db.get_violation_counts()
+    analytics_data = build_analytics_payload(db, _get_streams(), range_key="24H", zone_filter="all")
+
+    summary = {
+        "reportType": report_type,
+        "period": period,
+        "generatedAt": datetime.now().strftime("%d %b %Y %I:%M %p"),
+        "totalVehicles": analytics_data["totalTracked"],
+        "networkEfficiency": analytics_data["networkEfficiency"],
+        "totalViolations": vio_counts["total"],
+        "openViolations": vio_counts["open"],
+        "activeCameras": len([c for c in cameras if c["status"] != "offline"]),
+        "zones": analytics_data["zones"],
+        "recentViolations": violations[:10],
+    }
+
+    name = f"{report_type} ({period})"
+    report = db.create_report(name=name, report_type=report_type, period=period, fmt=fmt, summary=summary)
+    db.add_event(
+        event_type="Report generated",
+        title=f"{report_type} ready",
+        message=f"Generated {fmt} export for {period}.",
+        location="Reports · Export Center",
+        severity="normal",
+        icon="camera",
+        notif_type="report",
+    )
+    return jsonify({"report": report}), 201
+
+
+@api_bp.route("/reports/<int:report_id>", methods=["GET"])
+def get_report(report_id: int):
+    report = _get_db().get_report(report_id)
+    if not report:
+        return jsonify({"error": "Report not found."}), 404
+    return jsonify({"report": report})
+
+
+@api_bp.route("/reports/<int:report_id>/download", methods=["GET"])
+def download_report(report_id: int):
+    report = _get_db().get_report(report_id)
+    if not report:
+        return jsonify({"error": "Report not found."}), 404
+
+    summary = report["summary"]
+    if report["format"] == "JSON":
+        return Response(
+            json.dumps(report, indent=2),
+            mimetype="application/json",
+            headers={"Content-Disposition": f"attachment; filename=astraflow_report_{report_id}.json"},
+        )
+
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(["Report Name", report["name"]])
+    writer.writerow(["Type", report["type"]])
+    writer.writerow(["Period", report["period"]])
+    writer.writerow(["Generated", report["generated"]])
+    writer.writerow([])
+    writer.writerow(["Metric", "Value"])
+    for key in ("totalVehicles", "networkEfficiency", "totalViolations", "openViolations", "activeCameras"):
+        if key in summary:
+            writer.writerow([key, summary[key]])
+    if "zones" in summary:
+        writer.writerow([])
+        writer.writerow(["Zone ID", "Zone Name", "Vehicles", "Avg Speed", "Status"])
+        for z in summary["zones"]:
+            writer.writerow([z["id"], z["name"], z["vehicles"], z["speed"], z["statusLabel"]])
+    return Response(
+        buf.getvalue(),
+        mimetype="text/csv",
+        headers={"Content-Disposition": f"attachment; filename=astraflow_report_{report_id}.csv"},
+    )
+
+
+# =========================================================
+# SETTINGS & NOTIFICATIONS
+# =========================================================
+
+@api_bp.route("/settings", methods=["GET"])
+def get_settings():
+    return jsonify({"settings": _get_db().get_settings()})
+
+
+@api_bp.route("/settings", methods=["PUT"])
+def update_settings():
+    payload = request.get_json(silent=True) or {}
+    updated = _get_db().update_settings(payload)
+    return jsonify({"settings": updated})
+
+
+@api_bp.route("/settings/reset", methods=["POST"])
+def reset_settings():
+    return jsonify({"settings": _get_db().reset_settings()})
+
+
+@api_bp.route("/notifications", methods=["GET"])
+def get_notifications():
+    return jsonify({"notifications": _get_db().list_notifications()})
+
+
+@api_bp.route("/notifications/<int:notif_id>/read", methods=["PATCH"])
+def mark_notification_read(notif_id: int):
+    ok = _get_db().mark_notification_read(notif_id)
+    if not ok:
+        return jsonify({"error": "Notification not found."}), 404
+    return jsonify({"status": "ok"})
+
+
+@api_bp.route("/notifications/read-all", methods=["POST"])
+def mark_all_notifications_read():
+    _get_db().mark_all_notifications_read()
+    return jsonify({"status": "ok"})
+
+
+# =========================================================
+# AUTHENTICATION ENDPOINTS
 # =========================================================
 
 @api_bp.route("/auth/login", methods=["POST"])
 def auth_login():
     data = request.get_json(silent=True) or {}
-    email = data.get("email", "")
+    email = data.get("email", "").strip()
     password = data.get("password", "")
+    remember_me = bool(data.get("rememberMe", False))
 
     if not email or not password:
-        return jsonify({"error": "Email and password are required"}), 400
+        return jsonify({"error": "Email and password are required."}), 400
 
-    # Demo/Development authentication token
-    return jsonify({
-        "token": "astraflow_jwt_token_demo_98234",
-        "user": {
-            "email": email,
-            "name": "FIVE.exe",
-            "role": "admin"
-        }
-    })
+    session_data = _get_db().authenticate_user(email, password, remember_me=remember_me)
+    if not session_data:
+        return jsonify({"error": "Invalid email or password."}), 401
+
+    return jsonify(session_data)
 
 
 @api_bp.route("/auth/signup", methods=["POST"])
 def auth_signup():
     data = request.get_json(silent=True) or {}
+    email = data.get("email", "").strip()
+    password = data.get("password", "")
+    first_name = data.get("firstName", "").strip()
+    last_name = data.get("lastName", "").strip()
+
+    if not email or not password:
+        return jsonify({"error": "Email and password are required."}), 400
+    if len(password) < 8:
+        return jsonify({"error": "Password must be at least 8 characters."}), 400
+
+    try:
+        user = _get_db().create_user(first_name=first_name, last_name=last_name, email=email, password=password)
+        return jsonify({"status": "success", "message": "User registered successfully.", "user": user}), 201
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 409
+
+
+@api_bp.route("/auth/me", methods=["GET"])
+def auth_me():
+    user = _current_user()
+    if not user:
+        return jsonify({"error": "Unauthorized"}), 401
+    return jsonify({"user": user})
+
+
+@api_bp.route("/auth/logout", methods=["POST"])
+def auth_logout():
+    token = _extract_bearer_token()
+    if token:
+        _get_db().revoke_token(token)
+    return jsonify({"status": "logged_out"})
+
+
+@api_bp.route("/auth/logout-all", methods=["POST"])
+def auth_logout_all():
+    token = _extract_bearer_token()
+    user = _current_user()
+    if not user:
+        return jsonify({"error": "Unauthorized"}), 401
+    revoked = _get_db().revoke_all_user_tokens(user["id"], keep_token=token)
+    return jsonify({"status": "ok", "revokedOtherSessions": revoked})
+
+
+@api_bp.route("/auth/change-password", methods=["POST"])
+def auth_change_password():
+    user = _current_user()
+    if not user:
+        return jsonify({"error": "Unauthorized"}), 401
+    data = request.get_json(silent=True) or {}
+    current_pw = data.get("currentPassword", "")
+    new_pw = data.get("newPassword", "")
+    if len(new_pw) < 8:
+        return jsonify({"error": "New password must be at least 8 characters."}), 400
+    if not _get_db().change_password(user["id"], current_pw, new_pw):
+        return jsonify({"error": "Current password is incorrect."}), 400
+    return jsonify({"status": "password_updated"})
+
+
+@api_bp.route("/auth/forgot-password", methods=["POST"])
+def auth_forgot_password():
+    data = request.get_json(silent=True) or {}
+    email = data.get("email", "").strip()
+    if not email:
+        return jsonify({"error": "Email is required."}), 400
+    token = _get_db().create_reset_token(email)
+    # Return resetToken directly for local/demo workflows while keeping response safe
     return jsonify({
-        "status": "success",
-        "message": "User registered successfully",
-        "user": {
-            "name": data.get("name", "User"),
-            "email": data.get("email", "")
-        }
+        "status": "ok",
+        "message": "If an account exists for that email, a reset link has been generated.",
+        "resetToken": token,
     })
+
+
+@api_bp.route("/auth/reset-password", methods=["POST"])
+def auth_reset_password():
+    data = request.get_json(silent=True) or {}
+    token = data.get("token", "").strip()
+    new_pw = data.get("newPassword", "")
+    if not token or len(new_pw) < 8:
+        return jsonify({"error": "Valid reset token and password (8+ chars) are required."}), 400
+    if not _get_db().reset_password_with_token(token, new_pw):
+        return jsonify({"error": "Invalid or expired reset token."}), 400
+    return jsonify({"status": "password_reset"})

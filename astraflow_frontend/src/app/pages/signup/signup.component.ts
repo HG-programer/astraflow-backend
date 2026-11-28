@@ -1,5 +1,6 @@
 import { Component } from '@angular/core';
 import { Router } from '@angular/router';
+import { AuthService } from 'src/app/core/services/auth.service';
 
 @Component({
   selector: 'app-signup',
@@ -7,7 +8,6 @@ import { Router } from '@angular/router';
   styleUrls: ['./signup.component.css']
 })
 export class SignupComponent {
-
   firstName = '';
   lastName = '';
   email = '';
@@ -23,6 +23,7 @@ export class SignupComponent {
   errorMessage = '';
 
   constructor(
+    private authService: AuthService,
     private router: Router
   ) {}
 
@@ -35,7 +36,6 @@ export class SignupComponent {
   }
 
   signup(): void {
-
     this.errorMessage = '';
 
     if (
@@ -65,18 +65,26 @@ export class SignupComponent {
     }
 
     this.isSubmitting = true;
-
-    setTimeout(() => {
-
-      this.isSubmitting = false;
-
-      this.router.navigate(['/login']);
-
-    }, 700);
+    this.authService
+      .signup({
+        firstName: this.firstName.trim(),
+        lastName: this.lastName.trim(),
+        email: this.email.trim(),
+        password: this.password
+      })
+      .subscribe({
+        next: () => {
+          this.isSubmitting = false;
+          this.router.navigate(['/login'], { queryParams: { registered: '1' } });
+        },
+        error: (err) => {
+          this.isSubmitting = false;
+          this.errorMessage = err?.error?.error || 'Could not create account. Please try again.';
+        }
+      });
   }
 
   goToLogin(): void {
     this.router.navigate(['/login']);
   }
-
 }

@@ -1,176 +1,271 @@
+"""Analytics payload builders aligning SQLite telemetry & CV engine outputs with Angular models."""
+
 from datetime import datetime
-from typing import List, Dict, Any
+from typing import Any, Dict, List
+
+from ..database import Database
+from .stream_manager import StreamManager
+
+DEFAULT_VEHICLE_MIX = [
+    {"label": "Cars", "count": 124, "percentage": 50.0, "icon": "car", "accent": "blue"},
+    {"label": "Bikes", "count": 42, "percentage": 17.0, "icon": "bike", "accent": "amber"},
+    {"label": "Buses", "count": 18, "percentage": 7.0, "icon": "bus", "accent": "violet"},
+    {"label": "Trucks", "count": 8, "percentage": 3.0, "icon": "truck", "accent": "red"},
+    {"label": "Other", "count": 56, "percentage": 23.0, "icon": "other", "accent": "slate"},
+]
+
+
+def _series_to_svg_polylines(series: List[Dict[str, Any]], width: int, height: int, max_val: float, value_key: str) -> str:
+    """Map numeric series points onto SVG polyline coordinates."""
+    if not series:
+        return f"0,{height} {width},{height}"
+    n = len(series)
+    step_x = width / max(n - 1, 1)
+    coords = []
+    for idx, pt in enumerate(series):
+        x = round(idx * step_x, 1)
+        val = max(0.0, min(float(pt.get(value_key, 0)), max_val))
+        y = round(height - (val / max_val) * (height - 16) - 8, 1)
+        coords.append(f"{x},{y}")
+    return " ".join(coords)
+
+
+def build_dashboard_payload(db: Database, streams: StreamManager, range_key: str = "24H") -> Dict[str, Any]:
+    """Assemble DashboardComponent payload from live telemetry + database."""
+    cameras = db.list_cameras()
+    vio_counts = db.get_violation_counts()
+    agg = streams.get_aggregated_summary()
+    series = db.get_series(range_key)
+
+    active_cameras = [c for c in cameras if c["status"] != "offline"]
+    cam_total_vehicles = sum(c["vehicles"] for c in active_cameras)
+    total_vehicles = agg["total_unique_tracked"] or cam_total_vehicles
+
+    cam_speeds = [c["speed"] for c in active_cameras if c["speed"] > 0]
+    avg_speed = round(agg["avg_speed"] or (sum(cam_speeds) / len(cam_speeds) if cam_speeds else 42))
+
+    vehicle_types = agg["vehicle_mix"] or DEFAULT_VEHICLE_MIX
+
+    metrics = [
+        {
+            "label": "Total Vehicles",
+            "value": str(total_vehicles),
+            "comparison": "+12%",
+            "trend": "up",
+            "icon": "vehicles",
+            "accent": "blue",
+            "description": "Detected across monitored zones",
+        },
+        {
+            "label": "Average Speed",
+            "value": str(avg_speed),
+            "unit": "km/h",
+            "comparison": "+8%" if avg_speed >= 40 else "-4%",
+            "trend": "up" if avg_speed >= 40 else "down",
+            "icon": "speed",
+            "accent": "violet",
+            "description": "Across active road segments",
+        },
+        {
+            "label": "Active Alerts",
+            "value": str(vio_counts["open"]),
+            "comparison": f"{vio_counts['critical']} critical",
+            "trend": "up" if vio_counts["open"] > 0 else "neutral",
+            "icon": "alerts",
+            "accent": "red",
+            "description": "Require attention",
+        },
+        {
+            "label": "Traffic Zones",
+            "value": f"{len(active_cameras):02d}",
+            "comparison": f"{len(cameras)} total",
+            "trend": "neutral",
+            "icon": "zones",
+            "accent": "cyan",
+            "description": "Active monitored zones",
+        },
+    ]
+
+    zones = [
+        {
+            "id": c["id"],
+            "name": c["name"],
+            "status": c["congestion"],
+            "cameras": 1,
+            "vehicles": c["vehicles"],
+            "speed": c["speed"],
+            "x": c["x"],
+            "y": c["y"],
+        }
+        for c in cameras[:4]
+    ]
+
+    cam1_snap = streams.get_live_snapshot("CAM-01", start=False)
+    detections = cam1_snap["active_detections"][:6] or [
+        {"label": "CAR", "confidence": 94, "trackingId": "094", "x": 34, "y": 58, "width": 16, "height": 23, "type": "car"},
+        {"label": "CAR", "confidence": 91, "trackingId": "091", "x": 56, "y": 35, "width": 13, "height": 21, "type": "car"},
+        {"label": "BUS", "confidence": 89, "trackingId": "089", "x": 69, "y": 43, "width": 15, "height": 28, "type": "bus"},
+    ]
+
+    flow_points = _series_to_svg_polylines(series, 455, 180, 1000.0, "vehicles")
+    speed_points = _series_to_svg_polylines(series, 455, 180, 80.0, "avgSpeed")
+
+    return {
+        "currentDate": datetime.now().strftime("%d %b %Y"),
+        "range": range_key,
+        "dashboardMetrics": metrics,
+        "vehicleTypes": vehicle_types,
+        "trafficZones": zones,
+        "events": db.list_recent_events(limit=8),
+        "detections": detections,
+        "flowPoints": flow_points,
+        "speedPoints": speed_points,
+        "flowLabels": [pt["label"] for pt in series],
+        "openViolationsCount": vio_counts["open"],
+        "liveFps": cam1_snap["fps"] or 28,
+        "liveTrackedCount": cam1_snap["active_count"] or len(detections),
+    }
+
+
+def build_live_monitor_payload(db: Database, streams: StreamManager, camera_id: str = "CAM-01") -> Dict[str, Any]:
+    """Assemble LiveMonitorComponent payload for the selected camera."""
+    cameras = db.list_cameras()
+    selected = next((c for c in cameras if c["id"] == camera_id), cameras[0] if cameras else None)
+
+    snap = streams.get_live_snapshot(camera_id, start=False)
+    detections = [
+        {
+            "id": d["id"],
+            "type": d["type"] if d["type"] in ("car", "bus", "bike", "truck") else "car",
+            "confidence": round(d["confidence"]),
+            "speed": round(d["speed"]),
+            "lane": d["lane"],
+            "status": d["status"],
+        }
+        for d in snap["active_detections"]
+    ]
+
+    if selected and selected["status"] == "offline":
+        congestion_load = 0
+    elif selected and selected["congestion"] == "congested":
+        congestion_load = 84
+    elif selected and selected["congestion"] == "moderate":
+        congestion_load = 61
+    else:
+        congestion_load = 32
+
+    cam_insights = {
+        "cameraId": camera_id,
+        "vehicles": snap["active_count"] or (selected["vehicles"] if selected else 0),
+        "avgSpeed": round(snap["avg_speed"] or (selected["speed"] if selected else 42)),
+        "tracked": snap["total_unique_count"] or len(detections),
+        "fps": snap["fps"] or (selected["fps"] if selected else 28),
+        "congestionLoad": congestion_load,
+        "streamStatus": "Offline" if (selected and selected["status"] == "offline") else "Stable",
+        "inferenceStatus": "Paused" if (selected and selected["status"] == "offline") else "Active",
+    }
+
+    activities = [
+        {
+            "type": e["type"],
+            "camera": e["location"],
+            "time": e["time"],
+            "severity": e["severity"],
+        }
+        for e in db.list_recent_events(limit=8)
+    ]
+
+    return {
+        "cameras": [
+            {
+                "id": c["id"],
+                "name": c["name"],
+                "location": c["location"],
+                "status": c["status"],
+                "vehicles": snap["active_count"] if c["id"] == camera_id and snap["active_count"] > 0 else c["vehicles"],
+                "fps": snap["fps"] if c["id"] == camera_id and snap["fps"] > 0 else c["fps"],
+                "congestion": c["congestion"],
+            }
+            for c in cameras
+        ],
+        "detections": detections,
+        "activities": activities,
+        "insights": cam_insights,
+    }
+
+
+def build_analytics_payload(db: Database, streams: StreamManager, range_key: str = "24H", zone_filter: str = "all") -> Dict[str, Any]:
+    """Assemble AnalyticsComponent payload dynamically filtered by range and zone."""
+    cameras = db.list_cameras()
+    if zone_filter and zone_filter != "all":
+        filtered_cams = [c for c in cameras if c["id"] == zone_filter or c["zone"] == zone_filter]
+    else:
+        filtered_cams = cameras
+
+    active_cams = [c for c in filtered_cams if c["status"] != "offline"]
+    agg = streams.get_aggregated_summary()
+    vio_counts = db.get_violation_counts()
+    series = db.get_series(range_key)
+
+    total_vehicles = agg["total_unique_tracked"] if (zone_filter == "all" and agg["total_unique_tracked"] > 0) else sum(c["vehicles"] for c in active_cams)
+    avg_speed = round(sum(c["speed"] for c in active_cams) / len(active_cams)) if active_cams else 0
+    efficiency = min(98, max(55, round(100 - (len([c for c in active_cams if c["congestion"] == "congested"]) * 9))))
+    peak_pt = max(series, key=lambda x: x["vehicles"]) if series else {"label": "4 PM", "vehicles": 842}
+
+    vehicle_dist = [
+        {
+            "label": item["label"],
+            "count": item["count"],
+            "percentage": item["percentage"],
+            "accent": item["accent"],
+        }
+        for item in (agg["vehicle_mix"] or DEFAULT_VEHICLE_MIX)
+    ]
+
+    return {
+        "currentDate": datetime.now().strftime("%d %b %Y"),
+        "range": range_key,
+        "zone": zone_filter,
+        "kpiMetrics": [
+            {"label": "Total Vehicles", "value": str(total_vehicles), "change": "+12.4%", "trend": "up", "icon": "vehicles", "accent": "blue"},
+            {"label": "Average Speed", "value": str(avg_speed), "unit": "km/h", "change": "+8.2%", "trend": "up", "icon": "speed", "accent": "violet"},
+            {"label": "Avg. Journey Time", "value": "08:42" if avg_speed >= 40 else "11:15", "change": "-6.8%", "trend": "down", "icon": "duration", "accent": "cyan"},
+            {"label": "Traffic Alerts", "value": str(vio_counts["total"]), "change": f"{vio_counts['open']} open", "trend": "up", "icon": "alerts", "accent": "red"},
+        ],
+        "vehicleDistribution": vehicle_dist,
+        "zones": [
+            {
+                "id": c["id"],
+                "name": c["name"],
+                "vehicles": c["vehicles"],
+                "speed": c["speed"],
+                "status": c["congestion"],
+                "statusLabel": c["congestion"].capitalize(),
+            }
+            for c in filtered_cams
+        ],
+        "volumePoints": _series_to_svg_polylines(series, 760, 260, 1000.0, "vehicles"),
+        "previousVolumePoints": _series_to_svg_polylines(series, 760, 260, 1000.0, "previousVehicles"),
+        "speedPoints": _series_to_svg_polylines(series, 650, 210, 80.0, "avgSpeed"),
+        "xLabels": [pt["label"] for pt in series],
+        "peakTraffic": {
+            "time": peak_pt["label"],
+            "vehicles": peak_pt["vehicles"],
+            "fillPercent": min(100, round((peak_pt["vehicles"] / 1000.0) * 100)),
+        },
+        "networkEfficiency": efficiency,
+        "totalTracked": sum(v["count"] for v in vehicle_dist),
+    }
 
 
 class TrafficAnalytics:
-    """
-    Analytics Aggregator for AstraFlow Dashboard and Reporting.
-    Formats real-time CV engine statistics to match the exact Angular TypeScript models.
-    """
+    """Backward-compatible wrapper preserved for external callers/tests."""
 
-    def __init__(self):
-        # Initial simulated camera zones representing AstraFlow monitoring stations
-        self.zones = [
-            {
-                "id": "CAM-01",
-                "name": "Central Junction",
-                "status": "normal",
-                "cameras": 2,
-                "vehicles": 72,
-                "speed": 46,
-                "x": 26,
-                "y": 30
-            },
-            {
-                "id": "CAM-02",
-                "name": "North Avenue",
-                "status": "normal",
-                "cameras": 1,
-                "vehicles": 48,
-                "speed": 51,
-                "x": 69,
-                "y": 28
-            },
-            {
-                "id": "CAM-03",
-                "name": "East Corridor",
-                "status": "congested",
-                "cameras": 2,
-                "vehicles": 83,
-                "speed": 31,
-                "x": 43,
-                "y": 67
-            },
-            {
-                "id": "CAM-04",
-                "name": "South Junction",
-                "status": "normal",
-                "cameras": 1,
-                "vehicles": 45,
-                "speed": 38,
-                "x": 76,
-                "y": 70
-            }
-        ]
-
-        self.recent_events = [
-            {
-                "type": "Vehicle detected",
-                "location": "CAM-03 · Car",
-                "time": datetime.now().strftime("%I:%M %p"),
-                "severity": "normal",
-                "icon": "vehicle"
-            },
-            {
-                "type": "Speed threshold exceeded",
-                "location": "CAM-01 · Car",
-                "time": datetime.now().strftime("%I:%M %p"),
-                "severity": "critical",
-                "icon": "speed"
-            },
-            {
-                "type": "Camera connection active",
-                "location": "CAM-02 · North Avenue",
-                "time": datetime.now().strftime("%I:%M %p"),
-                "severity": "normal",
-                "icon": "camera"
-            }
-        ]
-
-    def record_event(self, event_type: str, location: str, severity: str = "normal", icon: str = "vehicle"):
-        """Record an alert or activity event."""
-        event_obj = {
-            "type": event_type,
-            "location": location,
-            "time": datetime.now().strftime("%I:%M %p"),
-            "severity": severity,
-            "icon": icon
-        }
-        self.recent_events.insert(0, event_obj)
-        if len(self.recent_events) > 20:
-            self.recent_events.pop()
-
-    def update_zone_vehicle_count(self, zone_id: str, count: int, avg_speed: float = None):
-        """Update live camera zone metrics from CV engine."""
-        for zone in self.zones:
-            if zone["id"] == zone_id:
-                zone["vehicles"] = count
-                if avg_speed is not None:
-                    zone["speed"] = round(avg_speed, 1)
-
-                # Determine congestion status
-                if count > 75:
-                    zone["status"] = "congested"
-                elif count > 50:
-                    zone["status"] = "moderate"
-                else:
-                    zone["status"] = "normal"
-                break
-
-    def get_dashboard_metrics(self, live_total_vehicles: int = None, live_alerts_count: int = None) -> List[Dict[str, Any]]:
-        """Return KPI metrics matching AstraFlow DashboardMetric model."""
-        total_vehicles = live_total_vehicles if live_total_vehicles is not None else sum(z["vehicles"] for z in self.zones)
-        avg_speed = round(sum(z["speed"] for z in self.zones) / len(self.zones))
-        alerts_count = live_alerts_count if live_alerts_count is not None else 12
-
-        return [
-            {
-                "label": "Total Vehicles",
-                "value": str(total_vehicles),
-                "comparison": "+12%",
-                "trend": "up",
-                "icon": "vehicles",
-                "accent": "blue",
-                "description": "Detected across monitored zones"
-            },
-            {
-                "label": "Average Speed",
-                "value": str(avg_speed),
-                "unit": "km/h",
-                "comparison": "+8%",
-                "trend": "up",
-                "icon": "speed",
-                "accent": "violet",
-                "description": "Across active road segments"
-            },
-            {
-                "label": "Active Alerts",
-                "value": str(alerts_count),
-                "comparison": "+3%",
-                "trend": "up",
-                "icon": "alerts",
-                "accent": "red",
-                "description": "Require attention"
-            },
-            {
-                "label": "Traffic Zones",
-                "value": f"{len(self.zones):02d}",
-                "comparison": "Normal",
-                "trend": "neutral",
-                "icon": "zones",
-                "accent": "cyan",
-                "description": "All monitored zones"
-            }
-        ]
+    def __init__(self, db: Database = None):
+        self.db = db or Database()
 
     def get_zones(self) -> List[Dict[str, Any]]:
-        """Return list of traffic zones."""
-        return self.zones
-
-    def get_zone_performance(self) -> List[Dict[str, Any]]:
-        """Return ZonePerformance model for Analytics page."""
-        return [
-            {
-                "id": z["id"],
-                "name": z["name"],
-                "vehicles": z["vehicles"],
-                "speed": z["speed"],
-                "status": z["status"],
-                "statusLabel": z["status"].capitalize()
-            }
-            for z in self.zones
-        ]
+        return self.db.list_cameras()[:4]
 
     def get_recent_events(self) -> List[Dict[str, Any]]:
-        """Return recent traffic events."""
-        return self.recent_events
+        return self.db.list_recent_events()

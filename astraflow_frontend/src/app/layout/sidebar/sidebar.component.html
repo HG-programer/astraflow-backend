@@ -104,7 +104,7 @@
     <button
       class="nav-item"
       type="button"
-      [class.active]="router.url === '/live-monitor'"
+      [class.active]="router.url.startsWith('/live-monitor')"
       (click)="navigateTo('/live-monitor')">
 
       <svg
@@ -183,8 +183,8 @@
 
       <span>Violations</span>
 
-      <span class="count">
-        12
+      <span class="count" *ngIf="openViolationsCount > 0">
+        {{ openViolationsCount }}
       </span>
 
     </button>

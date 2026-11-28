@@ -24,14 +24,14 @@
           <path d="M16 3v4M8 3v4M3 10h18"></path>
         </svg>
 
-        <span>02 Oct 2026</span>
+        <span>{{ currentDate || 'Today' }}</span>
 
         <svg class="chevron" viewBox="0 0 16 16" aria-hidden="true">
           <path d="M4 6l4 4 4-4"></path>
         </svg>
       </button>
 
-      <button class="export-button" type="button">
+      <button class="export-button" type="button" (click)="exportAnalytics()">
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path d="M12 3v12"></path>
           <path d="m7 10 5 5 5-5"></path>
@@ -68,7 +68,7 @@
     <div class="filter-divider"></div>
 
 
-    <button class="filter-select" type="button">
+    <button class="filter-select" type="button" (click)="cycleZone()">
 
       <span class="filter-icon">
         <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -79,7 +79,7 @@
 
       <span>
         <small>ZONE</small>
-        All zones
+        {{ selectedZone === 'all' ? 'All zones' : selectedZone }}
       </span>
 
       <svg class="chevron" viewBox="0 0 16 16">
@@ -89,7 +89,7 @@
     </button>
 
 
-    <button class="filter-select" type="button">
+    <button class="filter-select" type="button" (click)="cycleZone()">
 
       <span class="filter-icon cyan">
         <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -100,7 +100,7 @@
 
       <span>
         <small>CAMERAS</small>
-        All cameras
+        {{ selectedZone === 'all' ? 'All cameras' : selectedZone }}
       </span>
 
       <svg class="chevron" viewBox="0 0 16 16">
@@ -275,25 +275,25 @@
 
             <polygon
               class="volume-area"
-              points="0,205 55,192 110,178 165,150 220,168 275,128 330,105 385,128 440,92 495,72 550,104 605,84 660,112 715,94 760,112 760,260 0,260">
+              [attr.points]="volumeAreaPoints">
             </polygon>
 
             <polyline
               class="previous-line"
-              points="0,216 55,204 110,195 165,181 220,190 275,164 330,150 385,168 440,139 495,125 550,146 605,130 660,151 715,139 760,148">
+              [attr.points]="previousVolumePoints">
             </polyline>
 
             <polyline
               class="volume-line"
-              points="0,205 55,192 110,178 165,150 220,168 275,128 330,105 385,128 440,92 495,72 550,104 605,84 660,112 715,94 760,112">
+              [attr.points]="volumePoints">
             </polyline>
 
           </svg>
 
           <div class="chart-tooltip">
-            <span>04:00 PM</span>
-            <strong>842 vehicles</strong>
-            <small>+14.2% vs previous</small>
+            <span>{{ peakTraffic.time }}</span>
+            <strong>{{ peakTraffic.vehicles }} vehicles</strong>
+            <small>Peak volume ({{ selectedRange }})</small>
           </div>
 
         </div>
@@ -339,10 +339,10 @@
 
         <div class="donut-wrapper">
 
-          <div class="donut-chart">
+          <div class="donut-chart" [style.background]="donutBackground">
 
             <div class="donut-center">
-              <strong>248</strong>
+              <strong>{{ totalTracked }}</strong>
               <span>Total</span>
             </div>
 
@@ -386,7 +386,7 @@
         </div>
 
         <div class="speed-value">
-          <strong>42</strong>
+          <strong>{{ averageSpeedValue }}</strong>
           <span>km/h</span>
         </div>
 
@@ -416,7 +416,7 @@
 
             <polyline
               class="speed-main"
-              points="0,108 54,101 108,112 162,96 216,84 270,91 324,73 378,80 432,68 486,76 540,62 594,70 650,58">
+              [attr.points]="speedPoints">
             </polyline>
 
           </svg>
@@ -453,7 +453,7 @@
           <span>Traffic conditions by monitored zone</span>
         </div>
 
-        <button class="view-link" type="button">
+        <button class="view-link" type="button" (click)="viewCameras()">
           View zones
           <svg viewBox="0 0 16 16">
             <path d="M4 8h8M9 4l4 4-4 4"></path>
@@ -529,22 +529,22 @@
       <div class="peak-content">
 
         <div class="peak-time">
-          <strong>04:00</strong>
-          <span>PM</span>
+          <strong>{{ peakTraffic.time }}</strong>
+          <span>Peak</span>
         </div>
 
         <div class="peak-bar">
 
           <div
             class="peak-bar-fill"
-            style="width: 86%;">
+            [style.width.%]="peakTraffic.fillPercent">
           </div>
 
         </div>
 
         <div class="peak-meta">
-          <strong>842</strong>
-          <span>vehicles / hour</span>
+          <strong>{{ peakTraffic.vehicles }}</strong>
+          <span>vehicles / period</span>
         </div>
 
       </div>
@@ -561,7 +561,7 @@
           <span>Overall traffic flow efficiency</span>
         </div>
 
-        <strong class="efficiency-value">91%</strong>
+        <strong class="efficiency-value">{{ networkEfficiency }}%</strong>
 
       </div>
 
@@ -570,7 +570,7 @@
 
         <div
           class="efficiency-fill"
-          style="width: 91%;">
+          [style.width.%]="networkEfficiency">
         </div>
 
       </div>

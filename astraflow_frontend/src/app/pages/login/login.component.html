@@ -200,6 +200,15 @@
       </div>
 
 
+      <!-- INFO -->
+
+      <div
+        class="security-note"
+        style="margin-bottom: 14px;"
+        *ngIf="infoMessage">
+        <span>{{ infoMessage }}</span>
+      </div>
+
       <!-- ERROR -->
 
       <div
@@ -401,6 +410,13 @@
 
       </form>
 
+
+      <!-- DEMO CREDENTIALS -->
+
+      <div class="signup-prompt" style="margin-top: 8px;">
+        <span>Demo admin: admin@astraflow.ai / admin123</span>
+        <button type="button" (click)="fillDemoCredentials()">Use demo</button>
+      </div>
 
       <!-- SIGN UP -->
 
