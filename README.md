@@ -21,7 +21,10 @@ Single-repository monorepo for the Semester 7–8 **AstraFlow** traffic monitori
 │   └── src/app/                # Auth, Dashboard, Live Monitor, Violations, Analytics, Cameras, Reports, Settings
 ├── archive/
 │   └── insightlens_prototype/  # Initial image-captioning prototype (preserved history)
-├── docs/                       # Planning notes and screenshots
+├── docs/                       # Synopsis PDF, presentation PPTX, repo link DOCX, planning notes & screenshots
+│   ├── AstraFlow_Project_Synopsis.pdf
+│   ├── AstraFlow_Presentation.pptx
+│   └── AstraFlow_Repository_Link.docx
 ├── run_astraflow.ps1           # One-command full-stack launcher (Windows PowerShell)
 └── .gitignore
 ```
@@ -69,10 +72,9 @@ python astraflow_backend/test_backend.py
 cd astraflow_frontend && npm run build
 ```
 
-## Connecting a Remote Git Repository
+## Repository
 
-Nested `.git` folders have been consolidated into this single root repository with commit history preserved. To push to a new remote repository:
-```powershell
-git remote add origin <your-monorepo-url>
-git push -u origin main
-```
+This consolidated monorepo preserves the full commit history of `astraflow_backend`, `astraflow_frontend`, and `archive/insightlens_prototype` in a single standalone repository:
+
+- **GitHub:** https://github.com/HG-programer/astraflow-backend
+- **Clone:** `git clone https://github.com/HG-programer/astraflow-backend.git`

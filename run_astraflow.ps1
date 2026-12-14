@@ -13,11 +13,16 @@ if (-Not (Test-Path $PythonExe)) {
     $PythonExe = "python"
 }
 
+$NpmExe = "npm.cmd"
+if (-Not (Get-Command $NpmExe -ErrorAction SilentlyContinue)) {
+    $NpmExe = "npm"
+}
+
 if (-Not (Test-Path (Join-Path $FrontendDir "node_modules"))) {
     Write-Host "Installing Angular frontend dependencies..." -ForegroundColor Yellow
     Push-Location $FrontendDir
     try {
-        npm install
+        & $NpmExe install
     } finally {
         Pop-Location
     }
@@ -38,7 +43,7 @@ $BackendProc = Start-Process -FilePath $PythonExe `
 
 try {
     Push-Location $FrontendDir
-    npm start
+    & $NpmExe start
 } finally {
     Pop-Location
     if ($BackendProc -and -Not $BackendProc.HasExited) {
